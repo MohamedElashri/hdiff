@@ -8,6 +8,8 @@ Compare text, images, and folders, browse Git changesets and file history, and r
 
 The macOS release is tested on Apple Silicon. The Linux frontend is experimental.
 
+The screenshot index maps the macOS interface to its source for the SwiftCrossUI port. [macOS UI reference](docs/ui-reference/README.md)
+
 ## Build from source
 
 Install GNU Make and stable Rust with `rustfmt`. On macOS, install the current Xcode Command Line Tools. On Linux, use a Wayland or X11 desktop. Git workflows require `git` on your PATH.
