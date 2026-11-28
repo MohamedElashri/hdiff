@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "hdiff Capture",
+  "description": "Send page source, elements, and JavaScript results to hdiff.",
+  "version": "0.1.0",
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "contextMenus"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_popup": "panel.html"},
+  "devtools_page": "devtools.html"
+}

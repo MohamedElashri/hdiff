@@ -1,0 +1,4 @@
+/target/
+/hdiff-app/
+/*.app/
+.DS_Store

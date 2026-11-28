@@ -1,0 +1,5 @@
+module HDiffCore [system] {
+    header "hdiff_core.h"
+    link "hdiff"
+    export *
+}

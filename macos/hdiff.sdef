@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="hdiff Terminology">
+  <suite name="Comparison Suite" code="Hdff" description="Start and manage comparisons in hdiff.">
+    <command name="compare files" code="HdffCmpF" description="Open files or folders in a comparison.">
+      <cocoa class="HDiffCompareFilesCommand"/>
+      <direct-parameter description="Files or folders to compare.">
+        <type type="file" list="yes"/>
+      </direct-parameter>
+      <parameter name="label" code="pnam" type="text" optional="yes" description="Title of the comparison.">
+        <cocoa key="label"/>
+      </parameter>
+    </command>
+    <command name="compare text" code="HdffCmpT" description="Compare one or more text values.">
+      <cocoa class="HDiffCompareTextCommand"/>
+      <direct-parameter description="Text values to compare.">
+        <type type="text" list="yes"/>
+      </direct-parameter>
+      <parameter name="label" code="pnam" type="text" optional="yes" description="Title of the comparison.">
+        <cocoa key="label"/>
+      </parameter>
+    </command>
+    <command name="compare clipboard" code="HdffCmpP" description="Compare the macOS clipboard.">
+      <cocoa class="HDiffCompareClipboardCommand"/>
+      <parameter name="in front comparison" code="pfrt" type="boolean" optional="yes" description="Add the clipboard to the front comparison.">
+        <cocoa key="front"/>
+      </parameter>
+    </command>
+    <command name="show file history" code="HdffFHis" description="Open Git history for a file.">
+      <cocoa class="HDiffShowFileHistoryCommand"/>
+      <direct-parameter type="file" description="File in a Git working copy."/>
+    </command>
+    <command name="show changeset" code="HdffGCmt" description="Open a Git changeset from a known repository.">
+      <cocoa class="HDiffShowChangesetCommand"/>
+      <direct-parameter type="text" description="Full or abbreviated Git commit hash."/>
+    </command>
+  </suite>
+</dictionary>
