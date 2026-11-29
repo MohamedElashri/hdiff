@@ -69,11 +69,11 @@ Linux packages are built on Ubuntu 24.04 for x86-64. The AppImage and portable t
   </tr>
 </table>
 
-On macOS, open **Settings → Integration** to configure Git or Mercurial. For Linux desktop integration, Git difftool, and headless checks, see the [Linux guide](linux/README.md).
+For desktop integration and command-line examples, see the [Linux guide](linux/README.md) or the [macOS guide](macos/README.md).
 
 ## Build from source
 
-Install GNU Make, Git, and stable Rust with `rustfmt`. On macOS, use Xcode with Swift 6 to build and run the full test suite. On Linux, install Swift 6 and the compiler, GTK 4.14 development headers, and `pkg-config` described in the [Linux build guide](linux/README.md#run).
+Install GNU Make, Git, and stable Rust with `rustfmt`. On macOS, use Xcode with Swift 6. On Linux, install Swift 6 and the compiler and GTK development packages. [Linux build prerequisites](linux/README.md#build-and-test)
 
 ```sh
 git clone https://github.com/MohamedElashri/hdiff.git
