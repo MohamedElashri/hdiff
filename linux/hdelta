@@ -1,0 +1,229 @@
+#!/bin/sh
+set -eu
+
+launcher=$(readlink -f -- "$0")
+linux_dir=$(dirname -- "$launcher")
+binary="$linux_dir/../target/release/hdiff"
+if [ ! -x "$binary" ]; then binary="$linux_dir/run"; fi
+launch=${HDIFF_BINARY:-"$binary"}
+
+case "${1:-}" in
+    -h|--help)
+        cat <<'EOF'
+hdelta [FILE…]
+hdelta --diff [--wait|--no-wait] [--label LABEL] FILE [--snapshot|--no-snapshot] [FILE…]
+hdelta --open [--label LABEL] [FILE…]
+hdelta --clipboard
+hdelta --text A B
+hdelta stdin [--name NAME] [--label LABEL] [--front] [FILE]
+hdelta --git REPOSITORY [A B]
+hdelta --history FILE
+hdelta --commit HASH [WORKING_COPY]
+hdelta open-url HDIFF_URL
+hdelta changeset LABEL A B [A B…]
+hdelta changeset-update [--done] ID LABEL [A B…]
+hdelta --changeset [--label LABEL] --filelist [--relative-path PATH] A B […]
+hdelta --partial-changeset [--UUID ID] [--label LABEL] [--relative-path PATH] A B
+hdelta --mark-changeset-as-closed ID
+hdelta git-diff [--wait|--no-wait] [--snapshot|--no-snapshot] LOCAL OTHER
+hdelta --git-difftool --relative-path PATH LOCAL OTHER
+hdelta --merge BASE A B [--output FILE]
+hdelta --merge-no-base A B [--output FILE]
+hdelta git-merge BASE LOCAL OTHER OUTPUT
+hdelta install-desktop
+hdelta install-file-manager [nautilus|nemo|dolphin|thunar|all]
+hdelta companion [--drop-window] [--watch-drags] [--shortcuts]
+hdelta install-companion-startup
+hdelta gnome-shortcut set ACTION ACCELERATOR
+hdelta gnome-shortcut remove ACTION
+hdelta install-browser-host [firefox|chromium|chrome|chrome-for-testing|brave] [--profile DIRECTORY]
+hdelta build-browser-extension firefox OUTPUT.zip
+hdelta build-browser-extension chromium OUTPUT_DIRECTORY
+EOF
+        ;;
+    git-merge)
+        if [ "$#" -ne 5 ]; then
+            printf '%s\n' 'Usage: hdelta git-merge BASE LOCAL OTHER OUTPUT' >&2
+            exit 2
+        fi
+        if [ -f "$2" ]; then
+            exec "$launch" --merge "$2" "$3" "$4" --output "$5"
+        fi
+        exec "$launch" --merge-no-base "$3" "$4" --output "$5"
+        ;;
+    --diff|git-diff|--git-difftool|--changeset|--partial-changeset)
+        mode=$1
+        shift
+        exec python3 "$linux_dir/hdiff-open" "$launch" pair "$mode" "$@"
+        ;;
+    -w|--wait|-W|--no-wait|-s|--snapshot|-S|--no-snapshot|-l|--label|--no-stdin)
+        exec python3 "$linux_dir/hdiff-open" "$launch" pair --diff "$@"
+        ;;
+    companion)
+        shift
+        exec "$linux_dir/companion" "$@"
+        ;;
+    open-url|desktop-open|--open|--welcome|--clipboard|--add-clipboard)
+        case "$1" in
+            open-url) action=url ;;
+            desktop-open) action=desktop ;;
+            --open) action=local ;;
+            --welcome) action=welcome ;;
+            --clipboard) action=clipboard ;;
+            --add-clipboard) action=add-clipboard ;;
+        esac
+        shift
+        exec python3 "$linux_dir/hdiff-open" "$launch" "$action" "$@"
+        ;;
+    gnome-shortcut)
+        shift
+        exec "$linux_dir/gnome-shortcut" "$@"
+        ;;
+    stdin|changeset-update)
+        if [ "$1" = stdin ]; then action=stdin; else action=changeset; fi
+        shift
+        exec python3 "$linux_dir/hdiff-open" "$launch" "$action" "$@"
+        ;;
+    --mark-changeset-as-closed)
+        shift
+        exec python3 "$linux_dir/hdiff-open" "$launch" finish-changeset "$@"
+        ;;
+    install-browser-host)
+        shift
+        exec python3 "$linux_dir/browser/install-host" host "$@"
+        ;;
+    build-browser-extension)
+        shift
+        exec python3 "$linux_dir/browser/install-host" build "$@"
+        ;;
+    changeset)
+        shift
+        exec "$launch" --no-recovery --changeset "$@"
+        ;;
+    install-desktop|install-file-manager|install-companion-startup)
+        if [ "$#" -gt 2 ] || { [ "$1" != install-file-manager ] && [ "$#" -ne 1 ]; }; then
+            printf '%s\n' 'Usage: hdelta install-desktop | install-file-manager [nautilus|nemo|dolphin|thunar|all]' >&2
+            exit 2
+        fi
+        exec python3 - "$linux_dir/hdelta" "$linux_dir/../assets/hdiff.svg" "$@" <<'PYTHON'
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+
+def install(target, contents, mode=0o644):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as temporary:
+        temporary.write(contents)
+        source = Path(temporary.name)
+    try:
+        source.chmod(mode)
+        source.replace(target)
+    finally:
+        source.unlink(missing_ok=True)
+    print(target)
+
+
+launcher = sys.argv[1]
+if "\n" in launcher or "\r" in launcher:
+    sys.exit("The desktop launcher path contains a newline.")
+# Apply Exec argument escaping, then the desktop entry string escaping.
+quoted = '"' + ''.join('\\' + char if char in '\\"$`' else char for char in launcher) + '"'
+command = quoted.replace('\\', '\\\\').replace('%', '%%')
+icon = str(Path(sys.argv[2]).resolve()).replace('\\', '\\\\')
+data_home = Path(os.environ.get("XDG_DATA_HOME", ""))
+if not data_home.is_absolute():
+    data_home = Path.home() / ".local/share"
+if sys.argv[3] == "install-companion-startup":
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not config_home.is_absolute():
+        config_home = Path.home() / ".config"
+    install(config_home / "autostart/dev.hdiff.companion.desktop", f"""[Desktop Entry]
+Type=Application
+Name=hdiff Companion
+Exec={command} companion
+Icon={icon}
+Terminal=false
+""")
+    sys.exit(0)
+if sys.argv[3] == "install-file-manager":
+    manager = sys.argv[4] if len(sys.argv) > 4 else "nautilus"
+    managers = ("nautilus", "nemo", "dolphin", "thunar")
+    if manager not in (*managers, "all"):
+        sys.exit("Choose nautilus, nemo, dolphin, thunar, or all.")
+    for selected in managers if manager == "all" else (manager,):
+        if selected == "nautilus":
+            install(data_home / "nautilus/scripts/Compare with hdiff", f"""#!/usr/bin/env python3
+import os
+uris = os.environ.get("NAUTILUS_SCRIPT_SELECTED_URIS", "").splitlines()
+launcher = {launcher!r}
+os.execv(launcher, [launcher, "desktop-open", *uris])
+""", 0o700)
+        elif selected == "nemo":
+            nemo_command = shlex.quote(launcher).replace('\\', '\\\\').replace('%', '%%')
+            install(data_home / "nemo/actions/hdiff.nemo_action", f"""[Nemo Action]
+Name=Compare with hdiff
+Exec={nemo_command} desktop-open %U
+Selection=notnone
+Extensions=any;
+UriScheme=file
+""")
+        elif selected == "dolphin":
+            install(data_home / "kio/servicemenus/hdiff.desktop", f"""[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+Actions=hdiff;
+X-KDE-Protocols=file
+
+[Desktop Action hdiff]
+Name=Compare with hdiff
+Icon={icon}
+Exec={command} desktop-open %U
+""", 0o755)
+        else:
+            install(data_home / "Thunar/sendto/hdiff.desktop", f"""[Desktop Entry]
+Type=Application
+Name=Compare with hdiff
+Icon={icon}
+Exec={command} desktop-open %U
+""")
+    sys.exit(0)
+install(data_home / "applications/dev.hdiff.shared-ui.desktop", f"""[Desktop Entry]
+Type=Application
+Name=hdiff
+Comment=Compare files, folders, and Git changes
+Exec={command} desktop-open %U
+Icon={icon}
+Terminal=false
+Categories=Utility;
+MimeType=text/plain;image/png;image/jpeg;image/heic;inode/directory;x-scheme-handler/hdiff;
+Actions=NewComparison;Clipboard;Companion;
+
+[Desktop Action NewComparison]
+Name=New Comparison
+Exec={command} --welcome
+
+[Desktop Action Clipboard]
+Name=Compare Clipboard Text
+Exec={command} --clipboard
+
+[Desktop Action Companion]
+Name=Start Tray Companion
+Exec={command} companion
+""")
+PYTHON
+        ;;
+    *)
+        case "${1:-}" in
+            ""|-*) ;;
+            *)
+                if [ "$#" -ne 2 ] || [ "${2#-}" != "$2" ]; then
+                    exec python3 "$linux_dir/hdiff-open" "$launch" pair --diff "$@"
+                fi
+                ;;
+        esac
+        exec "$launch" "$@"
+        ;;
+esac

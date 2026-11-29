@@ -25,7 +25,7 @@ def capture():
     data = text.encode("utf-8")
     if len(data) > 8 * 1024 * 1024 or b"\x00" in data:
         raise ValueError("The browser capture must be at most 8 MiB.")
-    launcher = Path(__file__).resolve().parents[1] / "hdiffctl"
+    launcher = Path(__file__).resolve().parents[1] / "hdelta"
     # The CLI can become the GUI when no desktop process is running.
     # Retain no browser output descriptors in that process.
     subprocess.run(

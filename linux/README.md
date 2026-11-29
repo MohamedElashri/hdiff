@@ -127,14 +127,14 @@ Drop local files, images, or folders onto the workspace to open comparisons. Dro
 Build hdiff once, then install the user launcher with Python 3 available. The entry points to this checkout and adds **New Comparison** and **Compare Clipboard Text** actions to desktops that expose launcher actions. The same commands can be assigned shortcuts in the desktop’s keyboard settings.
 
 ```sh
-./linux/hdiffctl install-desktop
-./linux/hdiffctl --open "first file.txt" "second file.txt"
-./linux/hdiffctl --clipboard
-./linux/hdiffctl install-file-manager nautilus
-./linux/hdiffctl changeset "Review" before-a.txt after-a.txt before-b.txt after-b.txt
-./linux/hdiffctl changeset-update review-1 "Review" before-a.txt after-a.txt
-./linux/hdiffctl changeset-update --done review-1 "Review" before-b.txt after-b.txt
-printf '%s\n' "captured text" | ./linux/hdiffctl stdin --label "Review" expected.txt
+./linux/hdelta install-desktop
+./linux/hdelta --open "first file.txt" "second file.txt"
+./linux/hdelta --clipboard
+./linux/hdelta install-file-manager nautilus
+./linux/hdelta changeset "Review" before-a.txt after-a.txt before-b.txt after-b.txt
+./linux/hdelta changeset-update review-1 "Review" before-a.txt after-a.txt
+./linux/hdelta changeset-update --done review-1 "Review" before-b.txt after-b.txt
+printf '%s\n' "captured text" | ./linux/hdelta stdin --label "Review" expected.txt
 ```
 
 Choose your file manager when installing the action. `all` installs each integration into its user data directory.
@@ -148,10 +148,10 @@ Choose your file manager when installing the action. `all` installs each integra
 
 The integrations use each file manager’s user action format. [Nemo actions](https://github.com/linuxmint/nemo/blob/master/files/usr/share/nemo/actions/sample.nemo_action), [Dolphin service menus](https://develop.kde.org/docs/apps/dolphin/service-menus/), [Thunar Send To](https://docs.xfce.org/xfce/thunar/send-to)
 
-The desktop launcher registers the `hdiff:` scheme. The command below opens a named comparison in the running app when it is available on the session bus. Repeating the label adds matching files to that tab's shelf. You can also use `hdiffctl --open --label Review …`.
+The desktop launcher registers the `hdiff:` scheme. The command below opens a named comparison in the running app when it is available on the session bus. Repeating the label adds matching files to that tab's shelf. You can also use `hdelta --open --label Review …`.
 
 ```sh
-./linux/hdiffctl open-url 'hdiff://compare?label=Review&path=/tmp/before.txt&path=/tmp/after.txt'
+./linux/hdelta open-url 'hdiff://compare?label=Review&path=/tmp/before.txt&path=/tmp/after.txt'
 ```
 
 Use `changeset-update` to add file pairs to a changeset in the running desktop app. Reuse the same ID for each batch and use `--done` to mark it complete. The original `changeset` command opens a standalone batch. The `stdin` command accepts UTF-8 text up to 8 MiB. Supply a file to compare it immediately or use `--front` to add the text to the active shelf.
@@ -161,8 +161,8 @@ The capture extension sends selected text or the current page’s HTML to the lo
 On Firefox 140 or later, install the native host and load the temporary add-on through `about:debugging#/runtime/this-firefox`. Select **Load Temporary Add-on** and choose `linux/browser/manifest.json`. Reload the temporary add-on after restarting Firefox.
 
 ```sh
-./linux/hdiffctl install-browser-host firefox
-./linux/hdiffctl build-browser-extension firefox /tmp/hdiff-firefox.zip
+./linux/hdelta install-browser-host firefox
+./linux/hdelta build-browser-extension firefox /tmp/hdiff-firefox.zip
 ```
 
 The ZIP can be submitted for Mozilla signing. Its Firefox consent declaration covers website content sent to the local desktop app. [Firefox signing and distribution](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
@@ -170,26 +170,26 @@ The ZIP can be submitted for Mozilla signing. Its Firefox consent declaration co
 For Chromium, build an unpacked extension and register its native host. In `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select the output directory.
 
 ```sh
-./linux/hdiffctl build-browser-extension chromium /tmp/hdiff-chromium
-./linux/hdiffctl install-browser-host chromium
+./linux/hdelta build-browser-extension chromium /tmp/hdiff-chromium
+./linux/hdelta install-browser-host chromium
 ```
 
 Use `chrome`, `chrome-for-testing`, or `brave` in the native-host command for those browsers. If the browser uses a custom user data directory, pass that directory with `--profile`. The generated Chromium manifest fixes the extension ID so one native host entry works across copies of the unpacked extension. [Chromium native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
 
-For the tray companion, install `python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1`. Run `./linux/hdiffctl companion --drop-window` to open a floating target for files and text. On X11, `--watch-drags` uses XFixes to reveal it during drags. On Wayland use the tray or command to open it before dropping. `./linux/hdiffctl install-companion-startup` creates a user autostart entry. Configure global shortcuts in the tray where the desktop supplies the GlobalShortcuts portal. The GNOME session on the Zorin test machine did not expose that portal. [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html)
+For the tray companion, install `python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1`. Run `./linux/hdelta companion --drop-window` to open a floating target for files and text. On X11, `--watch-drags` uses XFixes to reveal it during drags. On Wayland use the tray or command to open it before dropping. `./linux/hdelta install-companion-startup` creates a user autostart entry. Configure global shortcuts in the tray where the desktop supplies the GlobalShortcuts portal. The GNOME session on the Zorin test machine did not expose that portal. [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html)
 
 On GNOME desktops without that portal, register a custom shortcut through GNOME Settings, or use the opt-in command below with a free accelerator. The available actions are `compare`, `clipboard`, and `drop`. The command checks GNOME custom shortcuts for conflicts. GNOME Settings also shows shortcuts reserved by the desktop.
 
 ```sh
-./linux/hdiffctl gnome-shortcut set clipboard '<Super><Alt>v'
-./linux/hdiffctl gnome-shortcut remove clipboard
+./linux/hdelta gnome-shortcut set clipboard '<Super><Alt>v'
+./linux/hdelta gnome-shortcut remove clipboard
 ```
 
 With the checkout's `linux` directory on `PATH`, run these commands inside a Git repository to register its local tools.
 
 ```sh
-git config difftool.hdiff.cmd 'hdiffctl --git-difftool --relative-path "$MERGED" -- "$LOCAL" "$REMOTE"'
-git config mergetool.hdiff.cmd 'hdiffctl git-merge "$BASE" "$LOCAL" "$REMOTE" "$MERGED"'
+git config difftool.hdiff.cmd 'hdelta --git-difftool --relative-path "$MERGED" -- "$LOCAL" "$REMOTE"'
+git config mergetool.hdiff.cmd 'hdelta git-merge "$BASE" "$LOCAL" "$REMOTE" "$MERGED"'
 git config mergetool.hdiff.trustExitCode true
 git difftool --no-prompt --tool=hdiff
 git mergetool --tool=hdiff
@@ -198,13 +198,13 @@ git mergetool --tool=hdiff
 Git difftool collects a run's files into one tab, labels pairs with their repository-relative paths, and marks the tab complete when Git reports the final pair or exits. Add `--wait` to the configured command for one comparison window at a time, with Git continuing when you close it. The `git-diff` subcommand also waits by default. Directory diffs open a folder comparison.
 
 ```sh
-hdiffctl --diff --wait before.txt after.txt
-hdiffctl --diff --no-wait before.txt --snapshot after.txt --no-snapshot
-hdiffctl --diff --label Review extra.txt before.txt after.txt
-hdiffctl --changeset --filelist --relative-path src/main.rs before.rs after.rs
-hdiffctl --partial-changeset --UUID review-1 --relative-path src/main.rs before.rs after.rs
-hdiffctl --mark-changeset-as-closed review-1
-printf '%s\n' 'generated text' | hdiffctl --diff - expected.txt
+hdelta --diff --wait before.txt after.txt
+hdelta --diff --no-wait before.txt --snapshot after.txt --no-snapshot
+hdelta --diff --label Review extra.txt before.txt after.txt
+hdelta --changeset --filelist --relative-path src/main.rs before.rs after.rs
+hdelta --partial-changeset --UUID review-1 --relative-path src/main.rs before.rs after.rs
+hdelta --mark-changeset-as-closed review-1
+printf '%s\n' 'generated text' | hdelta --diff - expected.txt
 ```
 
 The CLI snapshots temporary inputs before returning. Put `--snapshot` or `--no-snapshot` after a file to override just that file. A flag before the first file sets the default for the command. Explicit standard input (`-`) always becomes a scratch file. `--diff` also accepts piped or redirected input unless you pass `--no-stdin`. Ordinary comparisons keep scratch files until the isolated window closes. Grouped changeset snapshots live under `${XDG_STATE_HOME:-$HOME/.local/state}/hdiff/difftool`. hdiff prunes groups older than seven days when no live tab or saved workspace references them and no producer holds the group lock.
@@ -213,7 +213,7 @@ For Mercurial, add the following entries to the repository's `.hg/hgrc`, then ru
 
 ```ini
 [merge-tools]
-hdiff.executable = hdiffctl
+hdiff.executable = hdelta
 hdiff.args = git-merge $base $local $other $output
 hdiff.gui = True
 hdiff.premerge = False

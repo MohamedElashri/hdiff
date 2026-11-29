@@ -28,7 +28,7 @@ cleanup() {
         if [ -n "$stage" ]; then rm -rf "$stage"; fi
     fi
     if [ ! -x "$cli" ]; then
-        if [ "$linked_cli" = yes ]; then rm -f "$bins/hdiffctl"; fi
+        if [ "$linked_cli" = yes ]; then rm -f "$bins/hdelta"; fi
         if [ "$linked_app" = yes ]; then rm -f "$bins/hdiff"; fi
     fi
     if [ -n "$lock" ]; then rmdir "$lock"; fi
@@ -48,23 +48,27 @@ main() {
             app_parent="$HOME/Applications"
             if [ -n "${HDIFF_INSTALL_PREFIX:-}" ]; then app_parent="$prefix/Applications"; fi
             destination="$app_parent/hdiff.app"
-            cli="$destination/Contents/MacOS/hdiffctl"
+            cli="$destination/Contents/MacOS/hdelta"
+            legacy_cli="$destination/Contents/MacOS/hdiffctl"
             ;;
         Linux/x86_64)
             asset=hdiff-linux-x86_64.tar.gz
             app_parent="$prefix/lib"
             destination="$app_parent/hdiff"
-            cli="$destination/linux/hdiffctl"
+            cli="$destination/linux/hdelta"
+            legacy_cli="$destination/linux/hdiffctl"
             app="$destination/target/release/hdiff"
             command -v python3 >/dev/null || fail 'Install Python 3 to use the CLI and desktop launcher.'
             ;;
         *) fail "Unsupported platform $platform/$architecture. The release supports macOS arm64 and Linux x86_64." ;;
     esac
 
-    check_link "$bins/hdiffctl" "$cli"
+    check_link "$bins/hdelta" "$cli"
     if [ "$platform" = Linux ]; then check_link "$bins/hdiff" "$app"; fi
     if [ -e "$destination" ] || [ -L "$destination" ]; then
-        [ ! -L "$destination" ] && [ -x "$cli" ] || fail "Unexpected installation at $destination"
+        if [ -L "$destination" ] || { [ ! -x "$cli" ] && [ ! -x "$legacy_cli" ]; }; then
+            fail "Unexpected installation at $destination"
+        fi
     fi
 
     scratch=$(mktemp -d)
@@ -104,7 +108,7 @@ main() {
         Darwin)
             ditto -x -k "$scratch/$asset" "$stage"
             payload="$stage/hdiff.app"
-            [ -x "$payload/Contents/MacOS/hdiff" ] && [ -x "$payload/Contents/MacOS/hdiffctl" ] ||
+            [ -x "$payload/Contents/MacOS/hdiff" ] && [ -x "$payload/Contents/MacOS/hdelta" ] ||
                 fail 'The archive does not contain the macOS app and CLI.'
             codesign --verify --deep --strict "$payload"
             ;;
@@ -112,14 +116,14 @@ main() {
             mkdir "$stage/hdiff"
             payload="$stage/hdiff"
             tar -xzf "$scratch/$asset" -C "$payload"
-            [ -x "$payload/target/release/hdiff" ] && [ -x "$payload/linux/hdiffctl" ] ||
+            [ -x "$payload/target/release/hdiff" ] && [ -x "$payload/linux/hdelta" ] ||
                 fail 'The archive does not contain the Linux app and CLI.'
             ;;
     esac
 
     # The stable command links also work for subsequent upgrades.
-    if [ ! -L "$bins/hdiffctl" ]; then
-        ln -s "$cli" "$bins/hdiffctl"
+    if [ ! -L "$bins/hdelta" ]; then
+        ln -s "$cli" "$bins/hdelta"
         linked_cli=yes
     fi
     if [ "$platform" = Linux ] && [ ! -L "$bins/hdiff" ]; then
@@ -131,7 +135,7 @@ main() {
 
     if [ "$platform" = Linux ]; then
         if ! "$cli" install-desktop >/dev/null; then
-            printf 'The CLI is installed. Run hdiffctl install-desktop to retry adding the desktop launcher.\n' >&2
+            printf 'The CLI is installed. Run hdelta install-desktop to retry adding the desktop launcher.\n' >&2
         fi
     fi
     printf 'Installed hdiff at %s\n' "$destination"

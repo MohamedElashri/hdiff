@@ -9,12 +9,12 @@ struct Control {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if (arguments.isEmpty && !Arguments.stdinHasDataSource) || arguments == ["--help"] || arguments == ["-h"] {
             print("""
-                Usage: hdiffctl [--diff] [--wait|--no-wait] [--label LABEL] A B [FILE ...]
-                       hdiffctl --merge [--base BASE] --output OUTPUT A B
-                       hdiffctl --changeset --filelist [--relative-path PATH] A B [...]
-                       hdiffctl --partial-changeset [--UUID UUID] [--relative-path PATH] A B
-                       hdiffctl --git-difftool --relative-path PATH A B
-                       hdiffctl --mark-changeset-as-closed UUID
+                Usage: hdelta [--diff] [--wait|--no-wait] [--label LABEL] A B [FILE ...]
+                       hdelta --merge [--base BASE] --output OUTPUT A B
+                       hdelta --changeset --filelist [--relative-path PATH] A B [...]
+                       hdelta --partial-changeset [--UUID UUID] [--relative-path PATH] A B
+                       hdelta --git-difftool --relative-path PATH A B
+                       hdelta --mark-changeset-as-closed UUID
 
                 Use - for standard input, or --no-stdin to ignore a pipe.
                 Add --snapshot or --no-snapshot after a file to override temporary-file detection.
@@ -26,14 +26,14 @@ struct Control {
         let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         if arguments == ["--version"] {
             let version = Bundle(url: bundle)?.infoDictionary?["CFBundleShortVersionString"] ?? "development"
-            print("hdiffctl \(version)")
+            print("hdelta \(version)")
             return
         }
         let directory = IntakeDirectory(id: UUID())
         do {
             let command = try Arguments(arguments)
             guard Bundle(url: bundle)?.object(forInfoDictionaryKey: "CFBundleExecutable") as? String == "hdiff" else {
-                throw IntakeFailure("Run hdiffctl from inside hdiff.app, or use a symlink to that executable.")
+                throw IntakeFailure("Run hdelta from inside hdiff.app, or use a symlink to that executable.")
             }
             try directory.create()
             let request = try command.request(in: directory)
@@ -67,7 +67,7 @@ struct Control {
             }
         } catch {
             directory.remove()
-            FileHandle.standardError.write(Data("hdiffctl: \(error.localizedDescription)\n".utf8))
+            FileHandle.standardError.write(Data("hdelta: \(error.localizedDescription)\n".utf8))
             exit(2)
         }
     }

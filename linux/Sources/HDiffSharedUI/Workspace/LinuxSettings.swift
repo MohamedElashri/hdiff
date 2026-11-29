@@ -265,7 +265,7 @@ struct LinuxIntegrationPanel: View {
     private var command: URL? {
         var root = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
         while root.path != "/" {
-            let candidate = root.appendingPathComponent("linux/hdiffctl")
+            let candidate = root.appendingPathComponent("linux/hdelta")
             if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
             root.deleteLastPathComponent()
         }
@@ -275,9 +275,9 @@ struct LinuxIntegrationPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Command Line Tool").font(.system(size: 14, weight: .semibold))
-            Text(command?.path ?? "hdiffctl").font(.system(size: 12, design: .monospaced)).textSelectionEnabled()
+            Text(command?.path ?? "hdelta").font(.system(size: 12, design: .monospaced)).textSelectionEnabled()
             HStack(spacing: 8) {
-                Button("Copy Command Path") { copyText(command?.path ?? "hdiffctl") }
+                Button("Copy Command Path") { copyText(command?.path ?? "hdelta") }
                 Button("Copy Git Configuration") { copyText(gitConfiguration) }
                 Button("Copy Mercurial Configuration") { copyText(mercurialConfiguration) }
             }
@@ -292,14 +292,14 @@ struct LinuxIntegrationPanel: View {
     }
 
     private var gitConfiguration: String {
-        let tool = shellQuote(command?.path ?? "hdiffctl")
+        let tool = shellQuote(command?.path ?? "hdelta")
         let diff = tool + " git-diff \"$LOCAL\" \"$REMOTE\""
         let merge = tool + " git-merge \"$BASE\" \"$LOCAL\" \"$REMOTE\" \"$MERGED\""
         return "git config difftool.hdiff.cmd \(shellQuote(diff))\ngit config mergetool.hdiff.cmd \(shellQuote(merge))\ngit config mergetool.hdiff.trustExitCode true\n"
     }
 
     private var mercurialConfiguration: String {
-        "[merge-tools]\nhdiff.executable = \(command?.path ?? "hdiffctl")\nhdiff.args = git-merge $base $local $other $output\nhdiff.gui = True\nhdiff.premerge = False\n"
+        "[merge-tools]\nhdiff.executable = \(command?.path ?? "hdelta")\nhdiff.args = git-merge $base $local $other $output\nhdiff.gui = True\nhdiff.premerge = False\n"
     }
 
     private func shellQuote(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }

@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "HDiffMac", targets: ["HDiffMac"]),
-        .executable(name: "hdiffctl", targets: ["HDiffCLI"]),
+        .executable(name: "hdelta", targets: ["HDiffCLI"]),
         .executable(name: "HDiffCompanion", targets: ["HDiffCompanion"]),
     ],
     dependencies: [.package(path: "../shared-swift")],

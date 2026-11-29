@@ -35,7 +35,7 @@ def invoke(arguments, activation_token=None):
     launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
     if activation_token:
         launcher.setenv("XDG_ACTIVATION_TOKEN", activation_token, True)
-    return launcher.spawnv([str(HERE / "hdiffctl"), *arguments])
+    return launcher.spawnv([str(HERE / "hdelta"), *arguments])
 
 
 class GlobalShortcuts:
@@ -254,7 +254,7 @@ class DropWindow(Gtk.ApplicationWindow):
                 success = True
             elif text is not None and len(text.encode("utf-8")) <= 8 * 1024 * 1024:
                 process = Gio.Subprocess.new(
-                    [str(HERE / "hdiffctl"), "stdin", "--detach", "--name", "Dropped Text", "--front"],
+                    [str(HERE / "hdelta"), "stdin", "--detach", "--name", "Dropped Text", "--front"],
                     Gio.SubprocessFlags.STDIN_PIPE,
                 )
                 process.communicate_utf8_async(text, None, self.text_received)

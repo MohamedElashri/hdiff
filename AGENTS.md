@@ -10,7 +10,7 @@
   workflows. The Linux SwiftCrossUI and GTK app is in `linux/Sources/HDiffSharedUI/`, with native GTK helpers
   in `linux/Sources/HDiffGtkSnapshot/`. Start in each app's `Workspace/` for tabs and recovery or `Intake/`
   for the file shelf and pasted input.
-- **Entry points.** Linux app arguments live in `HDiffSharedUI.swift`. The CLI lives in `linux/hdiffctl` and
+- **Entry points.** Linux app arguments live in `HDiffSharedUI.swift`. The CLI lives in `linux/hdelta` and
   `macos/Sources/HDiffCLI/`. The root `Makefile` delegates builds to each platform's `build.sh`.
 - **Shared Swift.** `shared-swift/` owns Foundation regex filtering. Keep rendering, keyboard and pointer
   handling, accessibility, and desktop integration in each frontend. Use fixtures to establish equivalent
@@ -47,4 +47,13 @@ the desktop backend used for GUI checks, and any verification that still needs a
 
 For launch or packaging changes, run `make release` and open the resulting app. On Linux, check
 `target/release/hdiff --help`. On macOS, run `make verify` and
-`target/macos/hdiff.app/Contents/MacOS/hdiffctl --help`.
+`target/macos/hdiff.app/Contents/MacOS/hdelta --help`.
+
+## Workflow dependencies
+
+Sanad 0.3.9 manages the inline Action SHAs and `.github/sanad.lock.json`. After editing a pinned `uses:` reference,
+run `sanad lock refresh --yes --write` with that version and commit the updated lockfile. Run `sanad check` before
+pushing and `sanad upgrade` to preview eligible version changes.
+
+The scheduled workflow reports updates every Monday. To let it open review PRs, configure `SANAD_TOKEN` with
+Contents, Workflows, and Pull requests write access limited to this repository.

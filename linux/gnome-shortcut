@@ -29,7 +29,7 @@ def canonical(accelerator):
     return Gtk.accelerator_name(key, modifiers)
 
 
-arguments = argparse.ArgumentParser(prog="hdiffctl gnome-shortcut")
+arguments = argparse.ArgumentParser(prog="hdelta gnome-shortcut")
 verbs = arguments.add_subparsers(dest="operation", required=True)
 add = verbs.add_parser("set")
 add.add_argument("action", choices=ACTIONS)
@@ -47,7 +47,7 @@ paths = root.get_strv(KEY)
 label, command = ACTIONS[options.action]
 entry = settings(path)
 name = f"hdiff: {label}"
-launcher = str(Path(__file__).resolve().with_name("hdiffctl"))
+launcher = str(Path(__file__).resolve().with_name("hdelta"))
 binding_command = shlex.join([launcher, *command])
 if path in paths and (entry.get_string("name") != name or entry.get_string("command") != binding_command):
     arguments.exit(1, "The shortcut path is already in use. Manage that entry in GNOME Settings.\n")

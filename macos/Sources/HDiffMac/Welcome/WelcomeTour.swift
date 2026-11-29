@@ -107,7 +107,7 @@ struct WelcomeTour: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label("Terminal", systemImage: "terminal")
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                Text("hdiffctl before.txt after.txt")
+                Text("hdelta before.txt after.txt")
                     .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
             }

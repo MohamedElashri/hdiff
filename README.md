@@ -8,17 +8,10 @@ Compare text, images, and folders, inspect Git changes and file history, and res
 
 ## Install
 
-For a public release, run this as your regular user. The installer selects the package for your platform, downloads it from the latest GitHub release, and verifies its SHA-256 checksum before installing. Run the same command to update. [GitHub releases](https://github.com/MohamedElashri/hdiff/releases)
+Run this as your regular user. The installer selects the package for your platform, downloads it from the latest GitHub release, and verifies its SHA-256 checksum before installing. Run the same command to update. [GitHub releases](https://github.com/MohamedElashri/hdiff/releases)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/MohamedElashri/hdiff/main/install.sh | sh
-```
-
-While the repository is private, use [GitHub CLI](https://cli.github.com/) signed in with access to hdiff.
-
-```sh
-gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
-  'repos/MohamedElashri/hdiff/contents/install.sh?ref=main' | HDIFF_PRIVATE_RELEASE=1 sh
 ```
 
 | Platform | Requirements | Launch |
@@ -26,12 +19,12 @@ gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
 | macOS | Apple Silicon, macOS 14 or newer | Open `~/Applications/hdiff.app` in Finder |
 | Linux | x86-64, GTK 4.14 or newer, Python 3, Wayland or X11. Packages are built on Ubuntu 24.04. | Open **hdiff** from the application menu or run `hdiff` |
 
-The installer places `hdiffctl` in `~/.local/bin` on both platforms. Linux also gets the `hdiff` command in that directory. If needed, add it to your shell’s `PATH`.
+The installer places `hdelta` in `~/.local/bin` on both platforms. Linux also gets the `hdiff` command in that directory. If needed, add it to your shell’s `PATH`.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
-hdiffctl --help
-hdiffctl --diff before.txt after.txt
+hdelta --help
+hdelta --diff before.txt after.txt
 ```
 
 The macOS archive is ad hoc signed. Linux runtime packages for HEIC, AVIF, and ICC color conversion are listed in the [Linux guide](linux/README.md#run).
@@ -69,7 +62,7 @@ make release
 
 Open `target/macos/hdiff.app` on macOS or run `target/release/hdiff` on Linux. Source layout and additional checks are documented in [AGENTS.md](AGENTS.md).
 
-Pushing a `vMAJOR.MINOR.PATCH` tag triggers the [GitHub Actions release workflow](.github/workflows/release.yml). It builds and tests both platforms before publishing their archives and checksums together.
+[CI](.github/workflows/ci.yml) runs the debug checks and tests on pull requests and pushes to `main`. Pushing a `vMAJOR.MINOR.PATCH` tag triggers the [release workflow](.github/workflows/release.yml), which builds and tests both platforms before publishing their archives and checksums together.
 
 ## Licence
 

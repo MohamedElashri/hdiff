@@ -51,14 +51,19 @@ fi
 grep -F 'Checksum mismatch.' "$scratch/bad-checksum.log"
 
 bin="$HDIFF_INSTALL_PREFIX/bin"
-"$bin/hdiffctl" --help >/dev/null
+"$bin/hdelta" --help > "$scratch/help"
+grep -E '^([[:space:]]*Usage: )?hdelta ' "$scratch/help" >/dev/null
 case "$(uname -s)" in
     Darwin)
-        "$bin/hdiffctl" --version
-        codesign --verify --deep --strict "$HDIFF_INSTALL_PREFIX/Applications/hdiff.app"
+        "$bin/hdelta" --version
+        app="$HDIFF_INSTALL_PREFIX/Applications/hdiff.app"
+        "$app/Contents/MacOS/hdiffctl" --help > "$scratch/legacy-help"
+        codesign --verify --deep --strict "$app"
         ;;
     Linux)
         "$bin/hdiff" --check
+        "$HDIFF_INSTALL_PREFIX/lib/hdiff/linux/hdiffctl" --help > "$scratch/legacy-help"
         test -f "$XDG_DATA_HOME/applications/dev.hdiff.shared-ui.desktop"
         ;;
 esac
+cmp "$scratch/help" "$scratch/legacy-help"

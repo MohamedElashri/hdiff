@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS checks
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # sanad: ref=v7.0.1
+        with:
+          persist-credentials: false
+      - run: make check test
+
+  linux:
+    name: Linux checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # sanad: ref=v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libgtk-4-dev libcurl4-openssl-dev libxml2-dev pkg-config
+      - name: Install Swift
+        run: bash .github/scripts/setup-swift-linux.sh
+      - run: make check test
+      - name: Check CLI names
+        run: |
+          linux/hdelta --help > "$RUNNER_TEMP/hdelta-help"
+          grep -q '^hdelta ' "$RUNNER_TEMP/hdelta-help"
+          linux/hdiffctl --help | diff - "$RUNNER_TEMP/hdelta-help"
+
+  sanad:
+    name: Sanad pins
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # sanad: ref=v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MohamedElashri/sanad@83bc66532e4e0b64d06198b7a495a1313a5145c6 # sanad: ref=v0.3.9
+        with:
+          mode: check

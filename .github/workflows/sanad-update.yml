@@ -1,0 +1,45 @@
+name: Sanad updates
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      can-open-pr: ${{ steps.credentials.outputs.configured }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # sanad: ref=v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MohamedElashri/sanad@83bc66532e4e0b64d06198b7a495a1313a5145c6 # sanad: ref=v0.3.9
+        with:
+          mode: plan
+      - uses: MohamedElashri/sanad@83bc66532e4e0b64d06198b7a495a1313a5145c6 # sanad: ref=v0.3.9
+        with:
+          mode: upgrade
+      - name: Check update credentials
+        id: credentials
+        env:
+          SANAD_TOKEN: ${{ secrets.SANAD_TOKEN }}
+        run: |
+          if [ -n "$SANAD_TOKEN" ]; then
+            printf 'configured=true\n' >> "$GITHUB_OUTPUT"
+          fi
+
+  update:
+    needs: plan
+    if: needs.plan.outputs.can-open-pr == 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: MohamedElashri/sanad/.github/workflows/update-pr.yml@83bc66532e4e0b64d06198b7a495a1313a5145c6 # sanad: ref=v0.3.9
+    with:
+      upgrade: true
+    secrets:
+      token: ${{ secrets.SANAD_TOKEN }}

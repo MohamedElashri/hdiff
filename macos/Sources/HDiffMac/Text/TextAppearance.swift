@@ -345,7 +345,7 @@ struct HDiffSettingsView: View {
 
 private struct IntegrationSettings: View {
     private var command: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/hdiffctl")
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/hdelta")
     }
 
     var body: some View {

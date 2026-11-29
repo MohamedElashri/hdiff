@@ -32,8 +32,8 @@ test-shared:
 check:
 	"$(CARGO)" fmt --all --check
 	$(RUST_CARGO) check --locked --all-features
-	for script in ./macos/build*.sh; do /bin/bash -n "$$script" || exit; done
-	for script in ./install.sh ./linux/build.sh ./linux/run ./linux/hdiffctl ./tests/*.sh; do /bin/sh -n "$$script" || exit; done
+	for script in ./macos/build*.sh ./.github/scripts/*.sh; do /bin/bash -n "$$script" || exit; done
+	for script in ./install.sh ./linux/build.sh ./linux/run ./linux/hdelta ./tests/*.sh; do /bin/sh -n "$$script" || exit; done
 ifeq ($(HOST_OS),Linux)
 	CARGO="$(CARGO)" HDIFF_SWIFT="$(SWIFT)" ./linux/build.sh debug
 	./target/debug/hdiff --check

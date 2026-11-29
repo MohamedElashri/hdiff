@@ -309,7 +309,7 @@ def changeset_id(value):
 
 
 def comparison_arguments(mode, args):
-    parser = argparse.ArgumentParser(prog=f"hdiffctl {mode}")
+    parser = argparse.ArgumentParser(prog=f"hdelta {mode}")
     parser.add_argument("--wait", "-w", dest="wait", action="store_true", default=mode == "git-diff")
     parser.add_argument("--no-wait", "-W", dest="wait", action="store_false")
     parser.add_argument("--label", "-l")
@@ -396,11 +396,11 @@ def compare_pair(arguments):
 
 if action == "url":
     if len(arguments) != 1:
-        sys.exit("Usage: hdiffctl open-url HDIFF_URL")
+        sys.exit("Usage: hdelta open-url HDIFF_URL")
     open_links(arguments)
 elif action in ("welcome", "clipboard", "add-clipboard"):
     if arguments:
-        sys.exit(f"hdiffctl {action} does not accept file arguments.")
+        sys.exit(f"hdelta {action} does not accept file arguments.")
     if action == "add-clipboard":
         open_links([request_url("clipboard", [("front", "1")])])
     else:
@@ -410,7 +410,7 @@ elif action == "pair":
 elif action == "pair-worker":
     sys.exit(pair_worker(arguments))
 elif action == "stdin":
-    parser = argparse.ArgumentParser(prog="hdiffctl stdin")
+    parser = argparse.ArgumentParser(prog="hdelta stdin")
     parser.add_argument("--name", default="Standard Input")
     parser.add_argument("--label")
     parser.add_argument("--front", action="store_true")
@@ -434,12 +434,12 @@ elif action == "stdin":
         fields.append(("path", os.path.abspath(options.file)))
     open_links([request_url("intake", fields)], detach=options.detach)
 elif action == "finish-changeset":
-    parser = argparse.ArgumentParser(prog="hdiffctl --mark-changeset-as-closed")
+    parser = argparse.ArgumentParser(prog="hdelta --mark-changeset-as-closed")
     parser.add_argument("id", type=changeset_id)
     options = parser.parse_args(arguments)
     open_links([request_url("changeset", [("id", options.id), ("done", "1")])], detach=True)
 elif action == "changeset":
-    parser = argparse.ArgumentParser(prog="hdiffctl changeset-update")
+    parser = argparse.ArgumentParser(prog="hdelta changeset-update")
     parser.add_argument("--done", action="store_true")
     parser.add_argument("id")
     parser.add_argument("label")
@@ -455,7 +455,7 @@ elif action == "changeset":
     fields.extend(("path", os.path.abspath(path)) for path in options.paths)
     open_links([request_url("changeset", fields)], detach=True)
 elif action == "local":
-    parser = argparse.ArgumentParser(prog="hdiffctl --open")
+    parser = argparse.ArgumentParser(prog="hdelta --open")
     parser.add_argument("--label", "-l")
     parser.add_argument("paths", nargs="*")
     options = parser.parse_intermixed_args(arguments)

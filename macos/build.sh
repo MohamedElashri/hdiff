@@ -126,7 +126,7 @@ swift_stamp="$swift_dir/$profile.hdiff-build"
 
 swift_products_digest() {
     {
-        for product in HDiffMac hdiffctl HDiffCompanion; do
+        for product in HDiffMac hdelta HDiffCompanion; do
             [[ -x "$swift_products/$product" ]] || exit 1
             shasum -a 256 "$swift_products/$product" || exit
         done
@@ -190,7 +190,8 @@ trap 'exit 143' TERM
 bundle="$staging/hdiff.app"
 mkdir -p "$bundle/Contents/MacOS"
 install -m 755 "$swift_products/HDiffMac" "$bundle/Contents/MacOS/hdiff"
-install -m 755 "$swift_products/hdiffctl" "$bundle/Contents/MacOS/hdiffctl"
+install -m 755 "$swift_products/hdelta" "$bundle/Contents/MacOS/hdelta"
+ln -s hdelta "$bundle/Contents/MacOS/hdiffctl"
 install -m 644 "$macos_dir/Info.plist" "$bundle/Contents/Info.plist"
 if [[ -n "${HDIFF_UPDATE_FEED_URL:-}" ]]; then
     /usr/bin/plutil -insert HDiffUpdateFeedURL -string "$HDIFF_UPDATE_FEED_URL" "$bundle/Contents/Info.plist"
@@ -227,7 +228,8 @@ if [[ "$identity" == - && -n "$swift_input" ]]; then
         } | digest_stream
     )"
     if [[ -f "$package_stamp" && -x "$published/Contents/MacOS/hdiff" &&
-          -x "$published/Contents/MacOS/hdiffctl" &&
+          -x "$published/Contents/MacOS/hdelta" &&
+          -L "$published/Contents/MacOS/hdiffctl" &&
           -x "$published/Contents/Library/LoginItems/hdiff Companion.app/Contents/MacOS/HDiffCompanion" ]] &&
         current_hash="$(signature_hash "$published")" && [[ -n "$current_hash" ]] &&
         [[ "$(<"$package_stamp")" == "$input_digest $current_hash" ]] &&
@@ -254,7 +256,7 @@ if [[ -n "${HDIFF_APP_GROUP:-}" ]]; then
         -c "Add :com.apple.security.application-groups:0 string $HDIFF_APP_GROUP" "$host_entitlements"
     host_signing+=(--entitlements "$host_entitlements")
 fi
-/usr/bin/codesign "${signing[@]}" "$bundle/Contents/MacOS/hdiffctl"
+/usr/bin/codesign "${signing[@]}" "$bundle/Contents/MacOS/hdelta"
 /usr/bin/codesign "${signing[@]}" "$companion"
 /usr/bin/codesign "${host_signing[@]}" "$bundle"
 /usr/bin/codesign --verify --deep --strict "$bundle"
