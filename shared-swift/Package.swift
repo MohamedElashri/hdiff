@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "HDiffTextSupport",
+    platforms: [.macOS(.v14)],
     products: [
         .library(name: "HDiffTextSupport", targets: ["HDiffTextSupport"]),
         .library(name: "HDiffReleaseSupport", targets: ["HDiffReleaseSupport"]),
