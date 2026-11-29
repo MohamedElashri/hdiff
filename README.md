@@ -8,10 +8,17 @@ Compare text, images, and folders, inspect Git changes and file history, and res
 
 ## Install
 
-Run this as your regular user. The installer selects the package for your platform, downloads it from the latest [GitHub release](https://github.com/MohamedElashri/hdiff/releases/latest), and verifies its SHA-256 checksum before installing. Run the same command to update.
+For a public release, run this as your regular user. The installer selects the package for your platform, downloads it from the latest GitHub release, and verifies its SHA-256 checksum before installing. Run the same command to update. [GitHub releases](https://github.com/MohamedElashri/hdiff/releases)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/MohamedElashri/hdiff/main/install.sh | sh
+```
+
+While the repository is private, use [GitHub CLI](https://cli.github.com/) signed in with access to hdiff.
+
+```sh
+gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
+  'repos/MohamedElashri/hdiff/contents/install.sh?ref=main' | HDIFF_PRIVATE_RELEASE=1 sh
 ```
 
 | Platform | Requirements | Launch |

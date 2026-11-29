@@ -30,13 +30,21 @@ case "$3" in
     *) exit 2 ;;
 esac
 MOCK
-chmod +x "$scratch/tools/curl"
+cat > "$scratch/tools/gh" <<'MOCK'
+#!/bin/sh
+set -eu
+asset=${HDIFF_TEST_ASSET##*/}
+[ "$*" = "release download --repo github.com/MohamedElashri/hdiff --dir $6 --pattern $asset --pattern $asset.sha256" ]
+cp "$HDIFF_TEST_ASSET" "$6/$asset"
+cp "$HDIFF_TEST_CHECKSUM" "$6/$asset.sha256"
+MOCK
+chmod +x "$scratch/tools/curl" "$scratch/tools/gh"
 export PATH="$scratch/tools:$PATH"
 
-sh "$root/install.sh"
-sh "$root/install.sh"
+HDIFF_PRIVATE_RELEASE=0 sh "$root/install.sh"
+HDIFF_PRIVATE_RELEASE=1 sh "$root/install.sh"
 printf '%064d\n' 0 > "$HDIFF_TEST_CHECKSUM"
-if sh "$root/install.sh" > "$scratch/bad-checksum.log" 2>&1; then
+if HDIFF_PRIVATE_RELEASE=0 sh "$root/install.sh" > "$scratch/bad-checksum.log" 2>&1; then
     printf 'Installer accepted an invalid checksum.\n' >&2
     exit 1
 fi

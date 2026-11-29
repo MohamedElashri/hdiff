@@ -75,11 +75,18 @@ main() {
     trap cleanup 0
     trap 'exit 1' HUP INT TERM
 
-    release=https://github.com/MohamedElashri/hdiff/releases/latest/download
     printf 'Downloading %s\n' "$asset"
-    if ! download "$release/$asset" "$scratch/$asset" ||
-        ! download "$release/$asset.sha256" "$scratch/$asset.sha256"; then
-        fail 'Could not download the latest release and its checksum.'
+    if [ "${HDIFF_PRIVATE_RELEASE:-0}" = 1 ]; then
+        command -v gh >/dev/null || fail 'Install and sign in to GitHub CLI to download a private release.'
+        gh release download --repo github.com/MohamedElashri/hdiff --dir "$scratch" \
+            --pattern "$asset" --pattern "$asset.sha256" ||
+            fail 'Could not download the latest private release. Check your GitHub CLI access.'
+    else
+        release=https://github.com/MohamedElashri/hdiff/releases/latest/download
+        if ! download "$release/$asset" "$scratch/$asset" ||
+            ! download "$release/$asset.sha256" "$scratch/$asset.sha256"; then
+            fail 'Could not download the latest release and its checksum.'
+        fi
     fi
     case "$platform" in
         Darwin) digest=$(shasum -a 256 "$scratch/$asset") ;;
