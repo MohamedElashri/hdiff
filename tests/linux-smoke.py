@@ -245,8 +245,10 @@ def hdr_pixels(desktop):
 
 def about(desktop):
     with desktop.launch("--welcome") as process:
-        desktop.click("Help")
-        desktop.click("About hdiff")
+        wait(lambda: desktop.widget("Help"), "the native Help menu")
+        request = desktop.trigger.with_suffix(".menu")
+        request.write_text("About hdiff", encoding="utf-8")
+        request.replace(desktop.trigger)
         wait(lambda: desktop.widget("Check for Updates"), "the native About window")
         assert desktop.widget("Developed by Mohamed Elashri")
         assert desktop.widget("Licence · GPL-3.0-only")

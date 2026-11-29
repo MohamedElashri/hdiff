@@ -26,12 +26,39 @@ static void describe(GtkWidget *widget, GtkWidget *window, GString *rows) {
         describe(child, window, rows);
 }
 
+static gboolean activate_menu_item(GActionGroup *actions, GMenuModel *menu, const char *label) {
+    for (gint index = 0; menu && index < g_menu_model_get_n_items(menu); index++) {
+        g_autofree char *item_label = NULL;
+        g_autofree char *action = NULL;
+        if (g_menu_model_get_item_attribute(menu, index, G_MENU_ATTRIBUTE_LABEL, "s", &item_label)
+            && g_strcmp0(item_label, label) == 0
+            && g_menu_model_get_item_attribute(menu, index, G_MENU_ATTRIBUTE_ACTION, "s", &action)
+            && g_str_has_prefix(action, "app.")
+            && g_action_group_has_action(actions, action + 4)) {
+            g_action_group_activate_action(actions, action + 4, NULL);
+            return TRUE;
+        }
+        g_autoptr(GMenuModel) submenu = g_menu_model_get_item_link(menu, index, G_MENU_LINK_SUBMENU);
+        g_autoptr(GMenuModel) section = g_menu_model_get_item_link(menu, index, G_MENU_LINK_SECTION);
+        if (activate_menu_item(actions, submenu, label) || activate_menu_item(actions, section, label))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static gboolean capture(gpointer unused) {
     (void)unused;
     const char *trigger = g_getenv("HDIFF_SMOKE_TRIGGER");
     const char *output = g_getenv("HDIFF_SMOKE_WIDGETS");
-    if (!gtk_is_initialized() || !trigger || !output || g_unlink(trigger) != 0)
+    g_autofree char *menu_item = NULL;
+    if (!gtk_is_initialized() || !trigger || !output
+        || !g_file_get_contents(trigger, &menu_item, NULL, NULL) || g_unlink(trigger) != 0)
         return G_SOURCE_CONTINUE;
+
+    GApplication *app = g_application_get_default();
+    if (*menu_item && GTK_IS_APPLICATION(app)
+        && !activate_menu_item(G_ACTION_GROUP(app), gtk_application_get_menubar(GTK_APPLICATION(app)), menu_item))
+        g_printerr("No native menu action for %s\n", menu_item);
 
     g_autoptr(GString) rows = g_string_new(NULL);
     GListModel *windows = gtk_window_get_toplevels();
