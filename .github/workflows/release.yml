@@ -73,14 +73,16 @@ jobs:
           dist/hdiff-linux-x86_64.AppImage --appimage-extract-and-run --check --text Before After
       - name: Test DEB installation on Ubuntu
         run: |
-          docker run --rm -v "$PWD/dist:/release:ro" ubuntu:24.04 +            sh -euxc 'apt-get update
+          docker run --rm -v "$PWD/dist:/release:ro" ubuntu:24.04 sh -euxc '
+              apt-get update
               apt-get install -y /release/hdiff-linux-x86_64.deb
               hdelta --help
               hdiff --check --text Before After
               test -f /usr/share/applications/dev.hdiff.shared-ui.desktop'
       - name: Test RPM installation on Fedora
         run: |
-          docker run --rm -v "$PWD/dist:/release:ro" quay.io/fedora/fedora:43 +            sh -euxc 'dnf install -y /release/hdiff-linux-x86_64.rpm
+          docker run --rm -v "$PWD/dist:/release:ro" quay.io/fedora/fedora:43 sh -euxc '
+              dnf install -y /release/hdiff-linux-x86_64.rpm
               hdelta --help
               hdiff --check --text Before After
               test -f /usr/share/applications/dev.hdiff.shared-ui.desktop'
