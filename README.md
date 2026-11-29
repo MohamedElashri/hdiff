@@ -4,7 +4,7 @@
 
 Compare text, images, and folders, inspect Git changes and file history, and resolve three-way merges in one workspace. hdiff uses SwiftUI and AppKit on macOS and GTK on Linux, with a shared Rust comparison engine.
 
-![The full hdiff workspace showing a side-by-side text diff, File Shelf, and Change List](docs/screenshots/workspace.jpg)
+![The full hdiff workspace reviewing eight changes to a TypeScript tile cache, with the File Shelf and Change List open](docs/screenshots/workspace.jpg)
 
 ## Install
 
@@ -38,12 +38,12 @@ The macOS archive is ad hoc signed. Linux runtime packages for HEIC, AVIF, and I
 
 <table>
   <tr>
-    <td width="50%"><a href="docs/screenshots/image-comparison.jpg"><img src="docs/screenshots/image-comparison.jpg" alt="Two images with the pixel comparison inspector open"></a><br><strong>Image comparison</strong></td>
-    <td width="50%"><a href="docs/screenshots/three-way-merge.jpg"><img src="docs/screenshots/three-way-merge.jpg" alt="Three-way merge with A, output, and B panes"></a><br><strong>Three-way merge</strong></td>
+    <td width="50%"><a href="docs/screenshots/image-comparison.jpg"><img src="docs/screenshots/image-comparison.jpg" alt="Two revisions of a coastal relief map with sampled pixel values and an RGBA difference"></a><br><strong>Image comparison</strong></td>
+    <td width="50%"><a href="docs/screenshots/three-way-merge.jpg"><img src="docs/screenshots/three-way-merge.jpg" alt="Three-way merge of a gateway configuration with three conflicts highlighted"></a><br><strong>Three-way merge</strong></td>
   </tr>
   <tr>
-    <td width="50%"><a href="docs/screenshots/folder-comparison.jpg"><img src="docs/screenshots/folder-comparison.jpg" alt="Side-by-side folder comparison showing matched and unmatched files"></a><br><strong>Folder comparison</strong></td>
-    <td width="50%"><a href="docs/screenshots/git-changeset.jpg"><img src="docs/screenshots/git-changeset.jpg" alt="Git changeset with a file list and text diff"></a><br><strong>Git changeset</strong></td>
+    <td width="50%"><a href="docs/screenshots/folder-comparison.jpg"><img src="docs/screenshots/folder-comparison.jpg" alt="Two atlas releases with expanded folders and added, removed, and modified files"></a><br><strong>Folder comparison</strong></td>
+    <td width="50%"><a href="docs/screenshots/git-changeset.jpg"><img src="docs/screenshots/git-changeset.jpg" alt="Fifteen-file Git changeset with a TypeScript renderer diff selected"></a><br><strong>Git changeset</strong></td>
   </tr>
 </table>
 
