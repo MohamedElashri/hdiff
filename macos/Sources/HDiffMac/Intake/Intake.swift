@@ -474,9 +474,15 @@ final class HDiffApplicationDelegate: NSObject, NSApplicationDelegate {
     private var receivingWorkspace: Workspace? { comparisonWindows?.active ?? workspace }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        NSAppleEventManager.shared().setEventHandler(
+        let events = NSAppleEventManager.shared()
+        events.setEventHandler(
             self, andSelector: #selector(openDocuments(_:reply:)),
             forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments)
+        )
+        // Route incoming URLs here so SwiftUI does not open or close a scene for the same event.
+        events.setEventHandler(
+            self, andSelector: #selector(openURLEvent(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL)
         )
     }
 
@@ -487,6 +493,12 @@ final class HDiffApplicationDelegate: NSObject, NSApplicationDelegate {
             documents.atIndex(index)?.fileURLValue?.path
         }
         openFiles(files)
+    }
+
+    @objc private func openURLEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let address = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let url = URL(string: address) else { return }
+        openURL(url)
     }
 
     func configureQuickAccess(_ enabled: Bool) {
