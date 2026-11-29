@@ -17,11 +17,13 @@ struct HDiffSharedUI: App {
     private let incoming: [String]
     private let clipboardAtLaunch: Bool
     private let startupURLs: [URL]
+    private let installation: LinuxInstallation
     let backend: GtkBackend
 
     init() {
         let usage = """
         Usage: hdiff [--check] [A B]
+               hdiff --version
                hdiff --no-recovery [A B]
                hdiff --welcome
                hdiff --open [FILE…]
@@ -41,11 +43,12 @@ struct HDiffSharedUI: App {
             print(usage)
             exit(0)
         }
+        let installed = LinuxInstallation.current()
         if arguments == ["--version"] {
-            let installation = LinuxInstallation.current()
-            print("hdiff \(installation.version ?? "development") (\(installation.method.label))")
+            print("hdiff \(installed.version ?? "development") (\(installed.method.label))")
             exit(0)
         }
+        installation = installed
         let checkOnly = arguments.first == "--check"
         if checkOnly { arguments.removeFirst() }
         let isolated = arguments.first == "--no-recovery"
@@ -232,7 +235,7 @@ struct HDiffSharedUI: App {
         }
         .defaultSize(width: 1180, height: 730)
         .defaultLaunchBehavior(.suppressed)
-        Window("About hdiff", id: "about") { LinuxAbout() }
+        Window("About hdiff", id: "about") { LinuxAbout(installation: installation) }
             .defaultSize(width: 470, height: 360)
     }
 }

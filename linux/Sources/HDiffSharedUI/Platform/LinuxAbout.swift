@@ -5,7 +5,7 @@ import SwiftCrossUI
 
 @MainActor
 struct LinuxAbout: View {
-    private let installation = LinuxInstallation.current()
+    let installation: LinuxInstallation
     @State private var message = "Check GitHub for the latest stable release."
     @State private var busy = false
     @State private var release: GitHubRelease?
