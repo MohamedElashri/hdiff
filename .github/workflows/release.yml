@@ -1,0 +1,116 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            export HDIFF_RELEASE_VERSION="${GITHUB_REF_NAME#v}"
+            export HDIFF_RELEASE_BUILD="$GITHUB_RUN_NUMBER"
+          fi
+          HDIFF_XCODE_DEVELOPER_DIR=$(xcode-select -p)
+          export HDIFF_XCODE_DEVELOPER_DIR
+          make check test release verify
+      - name: Package and check the installer
+        shell: bash
+        run: |
+          mkdir dist
+          ditto -c -k --keepParent target/macos/hdiff.app dist/hdiff-macos-arm64.zip
+          (cd dist && shasum -a 256 hdiff-macos-arm64.zip > hdiff-macos-arm64.zip.sha256)
+          sh tests/install-release.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build and desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libgtk-4-dev libcurl4-openssl-dev libxml2-dev \
+            pkg-config libheif1 libheif-plugin-libde265 libheif-plugin-aomdec liblcms2-2 \
+            python3 xvfb xauth openbox wmctrl xdotool dbus-daemon
+      - name: Install Swift 6.4.3
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/hdiff-swift"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://download.swift.org/swift-6.4.3-release/ubuntu2404/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE-ubuntu24.04.tar.gz \
+            | tar -xz --strip-components=1 -C "$RUNNER_TEMP/hdiff-swift"
+          printf '%s\n' "$RUNNER_TEMP/hdiff-swift/usr/bin" >> "$GITHUB_PATH"
+      - name: Build and test
+        run: |
+          swift --version
+          make check test
+          HDIFF_STATIC_SWIFT=1 make release
+          ./tests/linux-smoke.sh target/release/hdiff
+      - name: Package and check the installer
+        shell: bash
+        run: |
+          stage=$(mktemp -d)
+          mkdir -p dist "$stage/target/release" "$stage/assets" "$stage/linux"
+          install -m 755 target/release/hdiff "$stage/target/release/hdiff"
+          install -m 755 "$(dirname "$(readlink -f target/release/hdiff)")/hdiff-pdf-preview" "$stage/target/release/"
+          install -m 755 linux/{hdiffctl,hdiff-open,companion,gnome-shortcut} "$stage/linux/"
+          cp -a linux/browser "$stage/linux/"
+          install -m 644 assets/hdiff.svg "$stage/assets/"
+          install -m 644 LICENCE.md "$stage/"
+          dependencies=$(ldd "$stage/target/release/hdiff")
+          printf '%s\n' "$dependencies"
+          if grep -E 'not found|/hdiff-swift/|libswift' <<< "$dependencies"; then
+            printf 'Release has missing libraries or depends on the Swift toolchain.\n' >&2
+            exit 1
+          fi
+          tar -czf dist/hdiff-linux-x86_64.tar.gz -C "$stage" .
+          (cd dist && sha256sum hdiff-linux-x86_64.tar.gz > hdiff-linux-x86_64.tar.gz.sha256)
+          sh tests/install-release.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish tagged release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish both platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum --check ./*.sha256)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "hdiff $GITHUB_REF_NAME" dist/*

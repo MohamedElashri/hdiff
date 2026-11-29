@@ -23,6 +23,9 @@ fingerprint=$(sha256sum "$rust_dir/release/libhdiff.a" | cut -c1-16)
 set -- --package-path "$linux_dir" --scratch-path "$swift_dir" --configuration "$profile" \
     --only-use-versions-from-resolved-file \
     -Xlinker "-L$rust_dir/release" -Xlinker --defsym -Xlinker "hdiff_core_build=0x$fingerprint"
+if [ "${HDIFF_STATIC_SWIFT:-0}" = 1 ]; then
+    set -- "$@" --static-swift-stdlib
+fi
 if [ "$action" = test ]; then
     exec "$swift" test "$@"
 fi

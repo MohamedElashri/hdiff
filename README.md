@@ -1,82 +1,69 @@
-<img src="assets/hdiff.png" width="104" height="104" align="right" alt="">
-
 # hdiff
 
-**Desktop diff and merge for macOS and Linux.**
+**A native diff and merge app for macOS and Linux.**
 
-Compare text, images, and folders, browse Git changesets and file history, and resolve three-way merge conflicts. hdiff is free and open source. Its native SwiftUI and AppKit interface on macOS and GTK interface on Linux share a Rust engine.
+Compare text, images, and folders, inspect Git changes and file history, and resolve three-way merges in one workspace. hdiff uses SwiftUI and AppKit on macOS and GTK on Linux, with a shared Rust comparison engine.
 
-The macOS release is tested on Apple Silicon. The GTK app is tested on Zorin OS 18.1 with Wayland and X11.
+![The full hdiff workspace showing a side-by-side text diff, File Shelf, and Change List](docs/screenshots/workspace.jpg)
+
+## Install
+
+Run this as your regular user. The installer selects the package for your platform, downloads it from the latest [GitHub release](https://github.com/MohamedElashri/hdiff/releases/latest), and verifies its SHA-256 checksum before installing. Run the same command to update.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MohamedElashri/hdiff/main/install.sh | sh
+```
+
+| Platform | Requirements | Launch |
+| --- | --- | --- |
+| macOS | Apple Silicon, macOS 14 or newer | Open `~/Applications/hdiff.app` in Finder |
+| Linux | x86-64, GTK 4.14 or newer, Python 3, Wayland or X11. Packages are built on Ubuntu 24.04. | Open **hdiff** from the application menu or run `hdiff` |
+
+The installer places `hdiffctl` in `~/.local/bin` on both platforms. Linux also gets the `hdiff` command in that directory. If needed, add it to your shell’s `PATH`.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+hdiffctl --help
+hdiffctl --diff before.txt after.txt
+```
+
+The macOS archive is ad hoc signed. Linux runtime packages for HEIC, AVIF, and ICC color conversion are listed in the [Linux guide](linux/README.md#run).
+
+## What you can do
+
+- **Review and edit text.** Switch among Blocks, Fluid, and Unified layouts. Search, fold unchanged lines, apply text filters, or stage individual changes before saving.
+- **Compare images and folders.** Align images, reveal differences, and inspect pixel values. Browse folder changes and stage copies between trees.
+- **Work with Git.** Compare commits, the index, and the working tree, browse file history, and review linked worktrees.
+- **Resolve merges.** Compare both sides against a base, choose changes, edit the result, and save it to your merge tool’s output path.
+
+<table>
+  <tr>
+    <td width="50%"><a href="docs/screenshots/image-comparison.jpg"><img src="docs/screenshots/image-comparison.jpg" alt="Two images with the pixel comparison inspector open"></a><br><strong>Image comparison</strong></td>
+    <td width="50%"><a href="docs/screenshots/three-way-merge.jpg"><img src="docs/screenshots/three-way-merge.jpg" alt="Three-way merge with A, output, and B panes"></a><br><strong>Three-way merge</strong></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/screenshots/folder-comparison.jpg"><img src="docs/screenshots/folder-comparison.jpg" alt="Side-by-side folder comparison showing matched and unmatched files"></a><br><strong>Folder comparison</strong></td>
+    <td width="50%"><a href="docs/screenshots/git-changeset.jpg"><img src="docs/screenshots/git-changeset.jpg" alt="Git changeset with a file list and text diff"></a><br><strong>Git changeset</strong></td>
+  </tr>
+</table>
+
+On macOS, open **Settings → Integration** to configure Git or Mercurial. For Linux desktop integration, Git difftool, and headless checks, see the [Linux guide](linux/README.md).
 
 ## Build from source
 
-Install GNU Make and stable Rust with `rustfmt`. Git workflows require `git` on your PATH.
+Install GNU Make, Git, and stable Rust with `rustfmt`. On macOS, use Xcode with Swift 6 to build and run the full test suite. On Linux, install Swift 6 and the compiler, GTK 4.14 development headers, and `pkg-config` described in the [Linux build guide](linux/README.md#run).
 
 ```sh
-make          # Build a release
-make run      # Build and launch
-make help     # List all targets
-```
-
-Run these commands from the repository root. Release output is `target/macos/hdiff.app` on macOS and `target/release/hdiff` on Linux. Use `make debug` for a debug build. On macOS, both profiles write to the same bundle path. Repeat builds reuse Swift outputs and the verified local bundle when their inputs match.
-
-### macOS
-
-The Swift package targets macOS 14 or newer. Install Xcode or the Xcode Command Line Tools with the macOS SDK. The native test suite uses Swift Testing and requires a Swift 6 toolchain.
-
-```sh
-make check
-make test
+git clone https://github.com/MohamedElashri/hdiff.git
+cd hdiff
+make check test
 make release
-open target/macos/hdiff.app
 ```
 
-### Linux
+Open `target/macos/hdiff.app` on macOS or run `target/release/hdiff` on Linux. Source layout and additional checks are documented in [AGENTS.md](AGENTS.md).
 
-Install a Linux Swift toolchain and development packages for GTK 4.14 or newer. The build was tested on x86-64 with Swift 6.4.3, Rust 1.92.0, and GTK 4.14.5. If Swift is outside your PATH, pass `SWIFT=/path/to/swift` to Make.
+Pushing a `vMAJOR.MINOR.PATCH` tag triggers the [GitHub Actions release workflow](.github/workflows/release.yml). It builds and tests both platforms before publishing their archives and checksums together.
 
-```sh
-sudo apt install build-essential clang git libgtk-4-dev pkg-config
-make check
-make test
-make release
-target/release/hdiff --help
-```
+## Licence
 
-Launch hdiff from a Wayland or X11 desktop session. GTK provides the file and folder pickers.
-
-```sh
-target/release/hdiff
-target/release/hdiff old.txt new.txt
-target/release/hdiff before.png after.png
-target/release/hdiff before/ after/
-target/release/hdiff --merge base.txt ours.txt theirs.txt --output merged.txt
-```
-
-For Git changes and file history, open the local repository in Git mode. The default compares `HEAD` with the working tree. In merge mode, resolve each conflict, then save the merged text. With `--output` the process exits with status 1 if the window closes before a successful save to that path.
-
-Install `libheif1` and `libheif-plugin-libde265` for HEIC, and `libheif-plugin-aomdec` for AVIF. Image comparisons and gain-map decoding use `liblcms2-2` for supported embedded ICC profiles. With these libraries installed, run `make test RUST_TEST_ARGS=--include-ignored` to include the optional image codec tests. The [Linux guide](linux/README.md) covers desktop integration, Git difftool, browser and stdin capture, workspace recovery, and native HDR display requirements.
-
-## Develop
-
-The root Makefile selects the frontend for the host OS. For source locations, compatibility rules, and verification commands, see [AGENTS.md](AGENTS.md).
-
-| Command | Action |
-| --- | --- |
-| `make test` | Run the Rust, shared Swift, and host frontend test suites. |
-| `make check` | Check Rust formatting, compilation, and build and launcher script syntax. Linux also builds the GTK app and runs a command-line smoke test. |
-| `make smoke-linux` | Run the GTK workflow suite under Xvfb on Linux. |
-| `make fmt` | Format Rust code. |
-| `make clean` | Remove build caches. On macOS, keep the packaged app. |
-| `make rebuild` | Clear build caches and build a release. |
-| `make verify` | Verify the packaged app signature on macOS. |
-
-## macOS integrations
-
-The bundle includes `hdiffctl` and a menu-bar companion. Run `target/macos/hdiff.app/Contents/MacOS/hdiffctl --help` for file comparison, merge, and changeset commands. Settings → Integration provides Git and Mercurial configuration. Full Xcode enables Shortcuts metadata.
-
-Local bundles use ad hoc signing by default. The build script accepts signing, App Group, version, and update feed settings for release packaging. [macOS build script](macos/build.sh)
-
-## License
-
-hdiff is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). [LICENCE.md](LICENCE.md)
+GNU General Public License, version 3 only (`GPL-3.0-only`). [LICENCE.md](LICENCE.md)
