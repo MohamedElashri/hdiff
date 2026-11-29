@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 public enum HdiffProject {
     public static let repository = URL(string: "https://github.com/MohamedElashri/hdiff")!
@@ -45,15 +42,25 @@ public struct GitHubRelease: Sendable {
 
     public static func latest(newerThan installed: String?) async throws -> ReleaseCheck {
         let endpoint = URL(string: "https://api.github.com/repos/MohamedElashri/hdiff/releases/latest")!
+        #if os(Linux)
+        let scratch = try ReleaseCurl.scratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let payload = scratch.appendingPathComponent("release.json")
+        let response = try ReleaseCurl.get(endpoint, to: payload, timeout: 15,
+                                           accept: "application/vnd.github+json", failure: .checkFailed)
+        let data = try Data(contentsOf: payload)
+        #else
         var request = URLRequest(url: endpoint, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("hdiff", forHTTPHeaderField: "User-Agent")
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw ReleaseError.checkFailed }
-        if http.statusCode == 404 { return .noRelease }
-        guard http.statusCode == 200 else { throw ReleaseError.checkFailed }
+        let (data, rawResponse) = try await session.data(for: request)
+        guard let response = rawResponse as? HTTPURLResponse else { throw ReleaseError.checkFailed }
+        #endif
+        guard response.url == endpoint else { throw ReleaseError.checkFailed }
+        if response.statusCode == 404 { return .noRelease }
+        guard response.statusCode == 200 else { throw ReleaseError.checkFailed }
         return try check(data, newerThan: installed)
     }
 
@@ -112,15 +119,24 @@ public struct ReleaseDownload: Sendable {
             }
             return destination
         }
+        #if os(Linux)
+        let scratch = try ReleaseCurl.scratch()
+        defer { try? files.removeItem(at: scratch) }
+        let temporary = scratch.appendingPathComponent("package")
+        let response = try ReleaseCurl.get(url, to: temporary, timeout: 600,
+                                           accept: "application/octet-stream", failure: .downloadFailed)
+        #else
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 600
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
-        let (temporary, response) = try await session.download(from: url)
+        let (temporary, rawResponse) = try await session.download(from: url)
         defer { try? files.removeItem(at: temporary) }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url?.scheme == "https",
-              let host = http.url?.host, ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
+        guard let response = rawResponse as? HTTPURLResponse else { throw ReleaseError.downloadFailed }
+        #endif
+        guard response.statusCode == 200, response.url?.scheme == "https",
+              let host = response.url?.host, ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
                 .contains(host) else { throw ReleaseError.downloadFailed }
         guard try Self.sha256(temporary) == checksum else { throw ReleaseError.checksumMismatch }
         try Task.checkCancellation()
@@ -152,8 +168,49 @@ public struct ReleaseDownload: Sendable {
     }
 }
 
+#if os(Linux)
+private enum ReleaseCurl {
+    struct Response {
+        let statusCode: Int
+        let url: URL?
+    }
+
+    static func scratch() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
+    // Ubuntu and Fedora supply different libcurl ABIs. Use the system executable on either distribution.
+    static func get(_ url: URL, to file: URL, timeout: Int, accept: String, failure: ReleaseError) throws -> Response {
+        let executable = URL(fileURLWithPath: "/usr/bin/curl")
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw ReleaseError.curlUnavailable }
+        let output = Pipe()
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = [
+            "--disable", "--silent", "--location", "--max-redirs", "5",
+            "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15", "--max-time", String(timeout),
+            "--user-agent", "hdiff", "--header", "Accept: \(accept)", "--output", file.path,
+            "--write-out", "%{response_code}\n%{url_effective}\n", "--", url.absoluteString,
+        ]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let response = String(decoding: data, as: UTF8.self).split(separator: "\n", maxSplits: 1)
+        guard process.terminationStatus == 0, response.count == 2, let status = Int(response[0]) else {
+            throw failure
+        }
+        return Response(statusCode: status, url: URL(string: response[1].trimmingCharacters(in: .newlines)))
+    }
+}
+#endif
+
 private enum ReleaseError: LocalizedError {
-    case checkFailed, invalidRelease, missingPackage, downloadFailed, checksumMismatch, fileExists
+    case checkFailed, invalidRelease, missingPackage, downloadFailed, checksumMismatch, fileExists, curlUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -163,6 +220,7 @@ private enum ReleaseError: LocalizedError {
         case .downloadFailed: "The update couldn’t be downloaded or verified."
         case .checksumMismatch: "The downloaded package failed SHA-256 verification."
         case .fileExists: "A file with a different checksum already exists in the update folder in Downloads."
+        case .curlUnavailable: "Install curl to check for and download updates on Linux."
         }
     }
 }

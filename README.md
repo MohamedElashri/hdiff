@@ -39,7 +39,7 @@ Every package includes the app and the `hdelta` CLI. Download the format for you
 | Linux RPM | On Fedora or compatible systems, run `sudo dnf install ./hdiff-linux-x86_64.rpm`. |
 | Linux portable tarball | Extract `hdiff-linux-x86_64.tar.gz` into a new directory and run `./hdiff` or `./hdelta` from there. |
 
-The macOS DMG and the ZIP used by the curl installer both contain an ad hoc-signed app. Linux binaries are built on Ubuntu 24.04. The AppImage and portable archive use your system’s GTK and Python, and the AppImage can run without FUSE using `--appimage-extract-and-run`. Optional Linux runtime packages for PDF preview, HEIC, AVIF, and ICC color conversion are listed in the Linux guide. [Linux runtime dependencies](linux/README.md#run)
+The macOS DMG and the ZIP used by the curl installer both contain an ad hoc-signed app. Linux binaries are built on Ubuntu 24.04. The AppImage and portable archive use your system’s GTK and Python, and their update checker uses curl. The AppImage can run without FUSE using `--appimage-extract-and-run`. Optional Linux runtime packages for PDF preview, HEIC, AVIF, and ICC color conversion are listed in the Linux guide. [Linux runtime dependencies](linux/README.md#run)
 
 For manual downloads, place the package and its `.sha256` file in the same directory. For example, verify the DMG with `shasum -a 256 -c hdiff-macos-arm64.dmg.sha256` or the AppImage with `sha256sum -c hdiff-linux-x86_64.AppImage.sha256`. The release also includes `SHA256SUMS` with all package hashes.
 

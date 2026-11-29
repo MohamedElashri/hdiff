@@ -5,6 +5,7 @@ Summary:        Desktop diff and merge for text, images, folders, and Git change
 License:        GPL-3.0-only
 URL:            https://github.com/MohamedElashri/hdiff
 Requires:       gtk4 >= 4.14
+Requires:       curl
 Requires:       python3
 Recommends:     poppler-glib
 Recommends:     libheif

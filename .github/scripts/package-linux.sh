@@ -34,6 +34,11 @@ for program in hdiff hdiff-pdf-preview; do
         printf '%s has missing libraries or depends on the Swift toolchain.\n' "$program" >&2
         exit 1
     fi
+    needed=$(readelf -d "$payload/target/release/$program")
+    if grep -E 'NEEDED.*libcurl\.so' <<< "$needed"; then
+        printf '%s links to a distribution-specific libcurl ABI.\n' "$program" >&2
+        exit 1
+    fi
 done
 
 stamp_installation() {
@@ -102,7 +107,7 @@ Maintainer: Mohamed Elashri <mail@elashri.com>
 Section: utils
 Priority: optional
 Homepage: https://github.com/MohamedElashri/hdiff
-Depends: python3, libgtk-4-1 (>= 4.14), ${depends#shlibs:Depends=}
+Depends: curl, python3, libgtk-4-1 (>= 4.14), ${depends#shlibs:Depends=}
 Recommends: libpoppler-glib8t64, libheif1, libheif-plugin-libde265, libheif-plugin-aomdec, liblcms2-2
 Description: Desktop diff and merge
  Compare text, images, folders, and Git changes, and resolve three-way merges.
