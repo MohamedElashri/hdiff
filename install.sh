@@ -49,14 +49,12 @@ main() {
             if [ -n "${HDIFF_INSTALL_PREFIX:-}" ]; then app_parent="$prefix/Applications"; fi
             destination="$app_parent/hdiff.app"
             cli="$destination/Contents/MacOS/hdelta"
-            legacy_cli="$destination/Contents/MacOS/hdiffctl"
             ;;
         Linux/x86_64)
             asset=hdiff-linux-x86_64.tar.gz
             app_parent="$prefix/lib"
             destination="$app_parent/hdiff"
             cli="$destination/linux/hdelta"
-            legacy_cli="$destination/linux/hdiffctl"
             app="$destination/target/release/hdiff"
             command -v python3 >/dev/null || fail 'Install Python 3 to use the CLI and desktop launcher.'
             ;;
@@ -66,7 +64,7 @@ main() {
     check_link "$bins/hdelta" "$cli"
     if [ "$platform" = Linux ]; then check_link "$bins/hdiff" "$app"; fi
     if [ -e "$destination" ] || [ -L "$destination" ]; then
-        if [ -L "$destination" ] || { [ ! -x "$cli" ] && [ ! -x "$legacy_cli" ]; }; then
+        if [ -L "$destination" ] || [ ! -x "$cli" ]; then
             fail "Unexpected installation at $destination"
         fi
     fi

@@ -191,7 +191,6 @@ bundle="$staging/hdiff.app"
 mkdir -p "$bundle/Contents/MacOS"
 install -m 755 "$swift_products/HDiffMac" "$bundle/Contents/MacOS/hdiff"
 install -m 755 "$swift_products/hdelta" "$bundle/Contents/MacOS/hdelta"
-ln -s hdelta "$bundle/Contents/MacOS/hdiffctl"
 install -m 644 "$macos_dir/Info.plist" "$bundle/Contents/Info.plist"
 if [[ -n "${HDIFF_UPDATE_FEED_URL:-}" ]]; then
     /usr/bin/plutil -insert HDiffUpdateFeedURL -string "$HDIFF_UPDATE_FEED_URL" "$bundle/Contents/Info.plist"
@@ -222,14 +221,13 @@ if [[ "$identity" == - && -n "$swift_input" ]]; then
     input_digest="$(
         {
             printf '%s\0' "$swift_input" "$products_digest"
-            shasum -a 256 "$macos_dir/build-shortcuts.sh" || exit
+            shasum -a 256 "$macos_dir/build.sh" "$macos_dir/build-shortcuts.sh" || exit
             "$macos_dir/build-shortcuts.sh" --fingerprint "$swift_module" || exit
             cd -- "$bundle" && find . -type f -print | LC_ALL=C sort | hash_files || exit
         } | digest_stream
     )"
     if [[ -f "$package_stamp" && -x "$published/Contents/MacOS/hdiff" &&
           -x "$published/Contents/MacOS/hdelta" &&
-          -L "$published/Contents/MacOS/hdiffctl" &&
           -x "$published/Contents/Library/LoginItems/hdiff Companion.app/Contents/MacOS/HDiffCompanion" ]] &&
         current_hash="$(signature_hash "$published")" && [[ -n "$current_hash" ]] &&
         [[ "$(<"$package_stamp")" == "$input_digest $current_hash" ]] &&

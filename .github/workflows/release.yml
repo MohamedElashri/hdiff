@@ -69,7 +69,6 @@ jobs:
           install -m 755 target/release/hdiff "$stage/target/release/hdiff"
           install -m 755 "$(dirname "$(readlink -f target/release/hdiff)")/hdiff-pdf-preview" "$stage/target/release/"
           install -m 755 linux/{hdelta,hdiff-open,companion,gnome-shortcut} "$stage/linux/"
-          cp -P linux/hdiffctl "$stage/linux/"
           cp -a linux/browser "$stage/linux/"
           install -m 644 assets/hdiff.svg "$stage/assets/"
           install -m 644 LICENCE.md "$stage/"

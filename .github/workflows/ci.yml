@@ -37,11 +37,10 @@ jobs:
       - name: Install Swift
         run: bash .github/scripts/setup-swift-linux.sh
       - run: make check test
-      - name: Check CLI names
+      - name: Check CLI help
         run: |
           linux/hdelta --help > "$RUNNER_TEMP/hdelta-help"
           grep -q '^hdelta ' "$RUNNER_TEMP/hdelta-help"
-          linux/hdiffctl --help | diff - "$RUNNER_TEMP/hdelta-help"
 
   sanad:
     name: Sanad pins

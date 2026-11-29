@@ -57,13 +57,10 @@ case "$(uname -s)" in
     Darwin)
         "$bin/hdelta" --version
         app="$HDIFF_INSTALL_PREFIX/Applications/hdiff.app"
-        "$app/Contents/MacOS/hdiffctl" --help > "$scratch/legacy-help"
         codesign --verify --deep --strict "$app"
         ;;
     Linux)
         "$bin/hdiff" --check
-        "$HDIFF_INSTALL_PREFIX/lib/hdiff/linux/hdiffctl" --help > "$scratch/legacy-help"
         test -f "$XDG_DATA_HOME/applications/dev.hdiff.shared-ui.desktop"
         ;;
 esac
-cmp "$scratch/help" "$scratch/legacy-help"
