@@ -243,6 +243,21 @@ def hdr_pixels(desktop):
         assert process.wait(12) == 0
 
 
+def about(desktop):
+    with desktop.launch("--welcome") as process:
+        desktop.click("Help")
+        desktop.click("About hdiff")
+        wait(lambda: desktop.widget("Check for Updates"), "the native About window")
+        assert desktop.widget("Developed by Mohamed Elashri")
+        assert desktop.widget("Licence · GPL-3.0-only")
+        assert desktop.widget("GitHub Repository")
+        about_window = run("xdotool", "getactivewindow")
+        assert about_window != desktop.window
+        run("wmctrl", "-ic", hex(int(about_window)))
+        desktop.close()
+        assert process.wait(12) == 0
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
@@ -254,7 +269,7 @@ def main():
     try:
         wait(lambda: subprocess.run(["wmctrl", "-m"], capture_output=True).returncode == 0,
              "the Openbox window manager")
-        for test in (merge, merge_write_failure, recovery, git_parent, hdr_pixels):
+        for test in (merge, merge_write_failure, recovery, git_parent, hdr_pixels, about):
             with TemporaryDirectory(dir=args.scratch, prefix=test.__name__ + "-") as directory:
                 test(Desktop(args.app.resolve(), Path(directory), args.scratch / "probe.so"))
                 print(f"PASS {test.__name__}", flush=True)

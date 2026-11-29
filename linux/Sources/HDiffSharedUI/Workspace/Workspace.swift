@@ -393,6 +393,7 @@ struct Workspace: View {
         case .recent: showWelcome(nil)
         case .detach: detachTab()
         case .mergeWindows: mergeWindows()
+        case .about: openWindow(id: "about")
         case let .comparison(action):
             if let selection, !showingTextSettings {
                 shortcut = WorkspaceShortcut(target: selection, action: action)

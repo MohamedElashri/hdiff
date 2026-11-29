@@ -37,6 +37,13 @@ cleanup() {
 
 main() {
     [ "$(id -u)" -ne 0 ] || fail 'Run this installer from your regular user account.'
+    archive_source=
+    if [ "$#" -ne 0 ]; then
+        [ "$#" -eq 3 ] && [ "$1" = --archive ] || fail 'Usage: install.sh [--archive PATH SHA256]'
+        case "$2" in /*) ;; *) fail 'The update archive path must be absolute.' ;; esac
+        archive_source=$2
+        expected=$3
+    fi
     prefix=${HDIFF_INSTALL_PREFIX:-"$HOME/.local"}
     case "$prefix" in /*) ;; *) fail 'HDIFF_INSTALL_PREFIX must be an absolute path.' ;; esac
     bins="$prefix/bin"
@@ -77,30 +84,41 @@ main() {
     trap cleanup 0
     trap 'exit 1' HUP INT TERM
 
-    printf 'Downloading %s\n' "$asset"
-    if [ "${HDIFF_PRIVATE_RELEASE:-0}" = 1 ]; then
-        command -v gh >/dev/null || fail 'Install and sign in to GitHub CLI to download a private release.'
-        gh release download --repo github.com/MohamedElashri/hdiff --dir "$scratch" \
-            --pattern "$asset" --pattern "$asset.sha256" ||
-            fail 'Could not download the latest private release. Check your GitHub CLI access.'
+    if [ -n "$archive_source" ]; then
+        cp "$archive_source" "$scratch/$asset" || fail 'Could not read the update archive.'
     else
-        release=https://github.com/MohamedElashri/hdiff/releases/latest/download
-        if ! download "$release/$asset" "$scratch/$asset" ||
-            ! download "$release/$asset.sha256" "$scratch/$asset.sha256"; then
-            fail 'Could not download the latest release and its checksum.'
+        printf 'Downloading %s\n' "$asset"
+        if [ "${HDIFF_PRIVATE_RELEASE:-0}" = 1 ]; then
+            command -v gh >/dev/null || fail 'Install and sign in to GitHub CLI to download a private release.'
+            gh release download --repo github.com/MohamedElashri/hdiff --dir "$scratch" \
+                --pattern "$asset" --pattern "$asset.sha256" ||
+                fail 'Could not download the latest private release. Check your GitHub CLI access.'
+        else
+            release=https://github.com/MohamedElashri/hdiff/releases/latest/download
+            if ! download "$release/$asset" "$scratch/$asset" ||
+                ! download "$release/$asset.sha256" "$scratch/$asset.sha256"; then
+                fail 'Could not download the latest release and its checksum.'
+            fi
         fi
+        expected=$(awk 'NR == 1 { print $1 }' "$scratch/$asset.sha256")
     fi
     case "$platform" in
         Darwin) digest=$(shasum -a 256 "$scratch/$asset") ;;
         Linux) digest=$(sha256sum "$scratch/$asset") ;;
     esac
-    expected=$(awk 'NR == 1 { print $1 }' "$scratch/$asset.sha256")
     [ -n "$expected" ] && [ "${digest%% *}" = "$expected" ] || fail 'Checksum mismatch.'
 
     mkdir -p "$app_parent" "$bins"
     lock_path="$app_parent/.hdiff-install.lock"
     mkdir "$lock_path" || fail "Another installation is using $lock_path"
     lock=$lock_path
+    if [ -n "$archive_source" ] && [ -n "${HDIFF_UPDATE_FROM:-}" ]; then
+        current_info="$destination/target/release/hdiff-build-info"
+        if [ ! -f "$current_info" ] || ! IFS= read -r installed_version < "$current_info" ||
+            [ "$installed_version" != "$HDIFF_UPDATE_FROM" ]; then
+            fail 'The installation has changed. Reopen hdiff and check for updates again.'
+        fi
+    fi
     stage=$(mktemp -d "$app_parent/.hdiff-install.XXXXXX")
     case "$platform" in
         Darwin)
@@ -116,6 +134,12 @@ main() {
             tar -xzf "$scratch/$asset" -C "$payload"
             [ -x "$payload/target/release/hdiff" ] && [ -x "$payload/linux/hdelta" ] ||
                 fail 'The archive does not contain the Linux app and CLI.'
+            build_info="$payload/target/release/hdiff-build-info"
+            if [ -f "$build_info" ]; then
+                IFS= read -r version < "$build_info"
+                printf '%s\ninstaller\n' "$version" > "$build_info"
+                printf '%s' "$prefix" > "$payload/target/release/hdiff-install-prefix"
+            fi
             ;;
     esac
 

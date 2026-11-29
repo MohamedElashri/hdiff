@@ -4,15 +4,6 @@ import Testing
 @testable import HDiffCLI
 @testable import HDiffMac
 
-@Test func updateChecksOfferOnlyNewerBuildsAndHTTPSReleasePages() throws {
-    let newer = Data(#"{"version":"1.4","build":12,"releasePage":"https://releases.example.invalid/hdiff/1.4"}"#.utf8)
-    #expect(try AppRelease.available(in: newer, currentBuild: 11)?.version == "1.4")
-    #expect(try AppRelease.available(in: newer, currentBuild: 12) == nil)
-    #expect(try AppRelease.available(in: newer, currentBuild: 13) == nil)
-    let insecure = Data(#"{"version":"1.5","build":13,"releasePage":"http://releases.example.invalid/hdiff/1.5"}"#.utf8)
-    #expect(throws: (any Error).self) { try AppRelease.available(in: insecure, currentBuild: 12) }
-}
-
 @Test func commandLineSnapshotsAndGroupsTemporaries() throws {
     let directory = IntakeDirectory(id: UUID())
     let inputs = IntakeDirectory(id: UUID())

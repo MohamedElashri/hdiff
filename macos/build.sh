@@ -192,9 +192,6 @@ mkdir -p "$bundle/Contents/MacOS"
 install -m 755 "$swift_products/HDiffMac" "$bundle/Contents/MacOS/hdiff"
 install -m 755 "$swift_products/hdelta" "$bundle/Contents/MacOS/hdelta"
 install -m 644 "$macos_dir/Info.plist" "$bundle/Contents/Info.plist"
-if [[ -n "${HDIFF_UPDATE_FEED_URL:-}" ]]; then
-    /usr/bin/plutil -insert HDiffUpdateFeedURL -string "$HDIFF_UPDATE_FEED_URL" "$bundle/Contents/Info.plist"
-fi
 if [[ -n "${HDIFF_RELEASE_VERSION:-}" ]]; then
     /usr/bin/plutil -replace CFBundleShortVersionString -string "$HDIFF_RELEASE_VERSION" "$bundle/Contents/Info.plist"
 fi

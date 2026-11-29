@@ -43,6 +43,12 @@ The macOS DMG and the ZIP used by the curl installer both contain an ad hoc-sign
 
 For manual downloads, place the package and its `.sha256` file in the same directory. For example, verify the DMG with `shasum -a 256 -c hdiff-macos-arm64.dmg.sha256` or the AppImage with `sha256sum -c hdiff-linux-x86_64.AppImage.sha256`. The release also includes `SHA256SUMS` with all package hashes.
 
+### Update from hdiff
+
+Open **hdiff → About hdiff** on macOS or **Help → About hdiff** on Linux, then choose **Check for Updates**. hdiff checks the latest stable GitHub release and verifies the SHA-256 checksum of the matching download.
+
+On macOS, open the verified disk image and replace your current app. On Linux, About shows the installation method. Curl installations can update in place and keep their existing prefix. DEB and RPM updates open in your desktop’s software installer. For AppImage and portable archives, About opens the verified download in your file manager.
+
 ## What you can do
 
 - **Review and edit text.** Switch among Blocks, Fluid, and Unified layouts. Search, fold unchanged lines, apply text filters, or stage individual changes before saving.

@@ -41,6 +41,11 @@ struct HDiffSharedUI: App {
             print(usage)
             exit(0)
         }
+        if arguments == ["--version"] {
+            let installation = LinuxInstallation.current()
+            print("hdiff \(installation.version ?? "development") (\(installation.method.label))")
+            exit(0)
+        }
         let checkOnly = arguments.first == "--check"
         if checkOnly { arguments.removeFirst() }
         let isolated = arguments.first == "--no-recovery"
@@ -218,12 +223,17 @@ struct HDiffSharedUI: App {
                 Button("Merge All Comparison Windows") { WorkspaceMenu.send(.mergeWindows) }
                 Button("Welcome to hdiff") { WorkspaceMenu.send(GDK_KEY_0, WindowKey.control | WindowKey.shift) }
             }
+            CommandMenu("Help") {
+                Button("About hdiff") { WorkspaceMenu.send(.about) }
+            }
         }
         WindowGroup("hdiff", id: "comparison") {
             AdditionalWorkspace(store: store)
         }
         .defaultSize(width: 1180, height: 730)
         .defaultLaunchBehavior(.suppressed)
+        Window("About hdiff", id: "about") { LinuxAbout() }
+            .defaultSize(width: 470, height: 360)
     }
 }
 

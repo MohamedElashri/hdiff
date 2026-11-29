@@ -116,7 +116,7 @@ enum DesktopFiles {
 
     static func openWeb(_ url: URL) throws {
         guard url.scheme == "https", try run("xdg-open", [url.absoluteString]) else {
-            throw Core.Failure(message: "The desktop could not open the commit URL.")
+            throw Core.Failure(message: "The desktop could not open the link.")
         }
     }
 

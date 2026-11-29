@@ -14,6 +14,7 @@ desktop=dev.hdiff.shared-ui
 mkdir -p "$stage/usr/bin" "$payload"/{target/release,assets,linux}
 install -m 755 target/release/hdiff "$payload/target/release/hdiff"
 install -m 755 "$(dirname "$(readlink -f target/release/hdiff)")/hdiff-pdf-preview" "$payload/target/release/"
+install -m 644 assets/hdiff.png "$payload/target/release/"
 install -m 755 linux/{hdelta,hdiff-open,companion,gnome-shortcut} "$payload/linux/"
 cp -a linux/browser "$payload/linux/"
 install -m 644 assets/hdiff.svg "$payload/assets/"
@@ -35,14 +36,23 @@ for program in hdiff hdiff-pdf-preview; do
     fi
 done
 
-tar -czf "$dist/hdiff-linux-x86_64.tar.gz" -C "$payload" .
+stamp_installation() {
+    printf '%s\n%s\n' "$version" "$1" > "$payload/target/release/hdiff-build-info"
+}
 
+stamp_installation portable
+install -m 755 install.sh "$payload/"
+tar -czf "$dist/hdiff-linux-x86_64.tar.gz" -C "$payload" .
+rm "$payload/install.sh"
+
+stamp_installation rpm
 rpmbuild -bb --define "_topdir $scratch/rpm" --define "hdiff_stage $stage" \
     --define "hdiff_version $version" --define 'debug_package %{nil}' linux/packaging/hdiff.spec
 cp "$scratch/rpm/RPMS/x86_64/hdiff-$version-"*.x86_64.rpm "$dist/hdiff-linux-x86_64.rpm"
 
 appdir="$scratch/hdiff.AppDir"
 mkdir "$appdir"
+stamp_installation appimage
 cp -a "$stage/usr" "$appdir/"
 ln -s "usr/share/applications/$desktop.desktop" "$appdir/$desktop.desktop"
 install -m 644 assets/hdiff.png "$appdir/$desktop.png"
@@ -97,6 +107,7 @@ Recommends: libpoppler-glib8t64, libheif1, libheif-plugin-libde265, libheif-plug
 Description: Desktop diff and merge
  Compare text, images, folders, and Git changes, and resolve three-way merges.
 DEBIAN
+stamp_installation deb
 dpkg-deb --root-owner-group --build "$stage" "$dist/hdiff-linux-x86_64.deb"
 
 cd "$dist"

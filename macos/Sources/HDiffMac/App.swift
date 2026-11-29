@@ -10,7 +10,6 @@ struct HDiffApp: App {
     @NSApplicationDelegateAdaptor(HDiffApplicationDelegate.self) private var delegate
     @ViewState private var windows = ComparisonWindows()
     @ViewState private var started = false
-    @ViewState private var checkingForUpdates = false
     @AppStorage("hdiff.menuBarAccess") private var menuBarAccess = false
     @AppStorage(ApplicationAppearance.key) private var appearance = ApplicationAppearance.system
     @Environment(\.openWindow) private var openWindow
@@ -52,14 +51,8 @@ struct HDiffApp: App {
         .defaultSize(width: 1180, height: 730)
         .windowToolbarStyle(.unified)
         .commands {
-            CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") {
-                    checkingForUpdates = true
-                    Task {
-                        await AppUpdate.check()
-                        checkingForUpdates = false
-                    }
-                }.disabled(checkingForUpdates)
+            CommandGroup(replacing: .appInfo) {
+                Button("About hdiff") { openWindow(id: "about") }
             }
             CommandGroup(replacing: .newItem) {
                 Button("New Comparison") { workspace.new() }
@@ -250,6 +243,11 @@ struct HDiffApp: App {
                 .preferredColorScheme(appearance.colorScheme)
         }
         .defaultSize(width: 760, height: 540)
+        Window("About hdiff", id: "about") {
+            AboutHDiff()
+                .preferredColorScheme(appearance.colorScheme)
+        }
+        .windowResizability(.contentSize)
         Settings {
             HDiffSettingsView(workspace: windows.primary, menuBarAccess: $menuBarAccess)
                 .preferredColorScheme(appearance.colorScheme)

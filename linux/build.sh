@@ -39,5 +39,8 @@ trap 'rm -f "$temporary"' EXIT
 flags=$("${PKG_CONFIG:-pkg-config}" --cflags --libs gio-2.0 cairo)
 "${CC:-cc}" -O2 "$linux_dir/pdf-preview.c" $flags -ldl -lm -o "$temporary"
 mv -f "$temporary" "$helper"
+version=$(bash "$root/.github/scripts/release-version.sh" "$root/Cargo.toml")
+printf '%s\nsource\n' "$version" > "$bin_dir/hdiff-build-info"
+install -m 644 "$root/assets/hdiff.png" "$bin_dir/hdiff.png"
 mkdir -p "$root/target/$profile"
 ln -sfn "$bin_dir/HDiffSharedUI" "$root/target/$profile/hdiff"

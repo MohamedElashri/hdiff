@@ -15,6 +15,7 @@ let package = Package(
         .target(name: "HDiffIntake"),
         .executableTarget(name: "HDiffMac", dependencies: [
             "HDiffCore", "HDiffIntake", .product(name: "HDiffTextSupport", package: "shared-swift"),
+            .product(name: "HDiffReleaseSupport", package: "shared-swift"),
         ]),
         .executableTarget(name: "HDiffCLI", dependencies: ["HDiffIntake"]),
         .executableTarget(name: "HDiffCompanion", dependencies: ["HDiffIntake"]),

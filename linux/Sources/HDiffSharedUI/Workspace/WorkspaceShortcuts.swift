@@ -40,7 +40,7 @@ struct WindowKey {
 
 enum WorkspaceMenu {
     enum Command {
-        case new(WelcomeScreen.Mode), recent, comparison(WorkspaceShortcut.Action), detach, mergeWindows
+        case new(WelcomeScreen.Mode), recent, comparison(WorkspaceShortcut.Action), detach, mergeWindows, about
     }
 
     @MainActor

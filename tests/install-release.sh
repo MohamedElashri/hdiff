@@ -14,6 +14,7 @@ esac
 
 mkdir "$scratch/tools"
 cp "$assets/$asset.sha256" "$scratch/asset.sha256"
+checksum=$(awk 'NR == 1 { print $1 }' "$scratch/asset.sha256")
 export HDIFF_TEST_ASSET="$assets/$asset"
 export HDIFF_TEST_CHECKSUM="$scratch/asset.sha256"
 export HOME="$scratch/user home"
@@ -65,6 +66,17 @@ case "$(uname -s)" in
     Linux)
         test "$(readlink "$bin/hdiff")" = "$HOME/.local/lib/hdiff/target/release/hdiff"
         test "$(readlink "$bin/hdelta")" = "$HOME/.local/lib/hdiff/linux/hdelta"
+        "$bin/hdiff" --version | grep -F '(User-local installer)'
+        user_install="$HOME/.local/lib/hdiff"
+        test "$(cat "$user_install/target/release/hdiff-install-prefix")" = "$HOME/.local"
+        version=$(sed -n '1p' "$user_install/target/release/hdiff-build-info")
+        HDIFF_UPDATE_FROM="$version" sh "$user_install/install.sh" --archive "$HDIFF_TEST_ASSET" "$checksum"
+        if HDIFF_UPDATE_FROM=0.0.0 sh "$user_install/install.sh" --archive "$HDIFF_TEST_ASSET" "$checksum" > "$scratch/stale-update.log" 2>&1; then
+            printf 'Installer accepted an update for a different installed version.\n' >&2
+            exit 1
+        fi
+        grep -F 'The installation has changed.' "$scratch/stale-update.log"
+        "$bin/hdiff" --version | grep -F '(User-local installer)'
         "$bin/hdiff" --check
         test -f "$XDG_DATA_HOME/applications/dev.hdiff.shared-ui.desktop"
         ;;

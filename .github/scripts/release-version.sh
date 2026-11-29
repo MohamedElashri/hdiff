@@ -4,7 +4,7 @@ set -euo pipefail
 if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
     version=${GITHUB_REF_NAME#v}
 else
-    version=$(sed -n '/^\[package\]$/,/^\[/s/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+    version=$(sed -n '/^\[package\]$/,/^\[/s/^version = "\([^"]*\)"$/\1/p' "${1:-Cargo.toml}")
 fi
 if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
    [[ "${GITHUB_REF_TYPE:-}" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then

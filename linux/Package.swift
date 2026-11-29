@@ -18,6 +18,7 @@ let package = Package(
                 "HDiffCore",
                 "HDiffGtkSnapshot",
                 .product(name: "HDiffTextSupport", package: "shared-swift"),
+                .product(name: "HDiffReleaseSupport", package: "shared-swift"),
                 .product(name: "SwiftCrossUI", package: "swift-cross-ui"),
                 .product(name: "GtkBackend", package: "swift-cross-ui"),
                 .product(name: "Gtk", package: "swift-cross-ui"),

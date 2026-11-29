@@ -68,8 +68,10 @@ jobs:
           portable=$(mktemp -d)
           tar -xzf dist/hdiff-linux-x86_64.tar.gz -C "$portable"
           "$portable/hdelta" --help
+          "$portable/hdiff" --version | grep -F '(Portable archive)'
           ./tests/linux-smoke.sh "$portable/hdiff"
           dist/hdiff-linux-x86_64.AppImage --appimage-extract-and-run --help
+          dist/hdiff-linux-x86_64.AppImage --appimage-extract-and-run --version | grep -F '(AppImage)'
           dist/hdiff-linux-x86_64.AppImage --appimage-extract-and-run --check --text Before After
       - name: Test DEB installation on Ubuntu
         run: |
@@ -77,6 +79,7 @@ jobs:
               apt-get update
               apt-get install -y /release/hdiff-linux-x86_64.deb
               hdelta --help
+              hdiff --version | grep -F "(DEB package)"
               hdiff --check --text Before After
               test -f /usr/share/applications/dev.hdiff.shared-ui.desktop'
       - name: Test RPM installation on Fedora
@@ -84,6 +87,7 @@ jobs:
           docker run --rm -v "$PWD/dist:/release:ro" quay.io/fedora/fedora:43 sh -euxc '
               dnf install -y /release/hdiff-linux-x86_64.rpm
               hdelta --help
+              hdiff --version | grep -F "(RPM package)"
               hdiff --check --text Before After
               test -f /usr/share/applications/dev.hdiff.shared-ui.desktop'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # sanad: ref=v7.0.2
