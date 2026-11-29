@@ -1,16 +1,26 @@
 use image::{Rgba, RgbaImage};
 
-#[cfg(all(target_os = "macos", feature = "macos-bridge"))]
+#[cfg(target_os = "linux")]
+mod heif;
+#[cfg(target_os = "linux")]
+mod heif_gain;
+#[cfg(all(target_os = "linux", feature = "bridge"))]
+mod heif_iso_gain;
+#[cfg(target_os = "linux")]
+mod icc;
+#[cfg(all(target_os = "macos", feature = "bridge"))]
 mod native;
 mod raster;
-#[cfg(feature = "macos-bridge")]
+#[cfg(feature = "bridge")]
 mod warp;
 pub use raster::ImageAsset;
-#[cfg(feature = "macos-bridge")]
+#[cfg(feature = "bridge")]
+use raster::ImageSampler;
+#[cfg(feature = "bridge")]
 pub(crate) use warp::ImageWarp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub enum ImageAlignment {
     TopLeft,
     Top,
@@ -84,7 +94,7 @@ impl ImageCanvas {
         Self { size, offsets }
     }
 
-    #[cfg(feature = "macos-bridge")]
+    #[cfg(feature = "bridge")]
     pub(crate) fn moved(self, images: [&RgbaImage; 2], shift: [i32; 2]) -> Self {
         let positions = [
             self.offsets[0].map(i64::from),
@@ -108,6 +118,107 @@ impl ImageCanvas {
     pub fn pixel(self, image: &RgbaImage, side: usize, x: u32, y: u32) -> Option<[u8; 4]> {
         let [ox, oy] = self.offsets[side];
         at_pixel(image, x.checked_sub(ox)?, y.checked_sub(oy)?)
+    }
+
+    #[cfg(feature = "bridge")]
+    pub(crate) fn linear_pixel(
+        self,
+        image: &ImageSampler<'_>,
+        side: usize,
+        x: u32,
+        y: u32,
+        warp: Option<ImageWarp>,
+    ) -> Option<[f32; 4]> {
+        if let Some(warp) = warp.filter(|_| side == 1) {
+            return warp.sample(image, x, y);
+        }
+        let [ox, oy] = self.offsets[side];
+        image.pixel(x.checked_sub(ox)?, y.checked_sub(oy)?)
+    }
+
+    #[cfg(feature = "bridge")]
+    pub(crate) fn render_preview(
+        self,
+        image: &ImageAsset,
+        warp: Option<ImageWarp>,
+        exposure: Option<f32>,
+    ) -> Result<RgbaImage, String> {
+        self.render_sample(&image.sampler(), warp, exposure)
+    }
+
+    #[cfg(feature = "bridge")]
+    pub(crate) fn render_sample(
+        self,
+        image: &ImageSampler<'_>,
+        warp: Option<ImageWarp>,
+        exposure: Option<f32>,
+    ) -> Result<RgbaImage, String> {
+        let [width, height] = if warp.is_some() {
+            self.size
+        } else {
+            [image.image.width(), image.image.height()]
+        };
+        if u64::from(width) * u64::from(height) * 4 > 160 * 1024 * 1024 {
+            return Err("This image is too large to render a registered preview.".into());
+        }
+        let scale = exposure.map(|stops| stops.exp2());
+        Ok(RgbaImage::from_fn(width, height, |x, y| {
+            Self::display_sample(image, x, y, warp, scale).unwrap_or(Rgba([0; 4]))
+        }))
+    }
+
+    #[cfg(feature = "bridge")]
+    fn display_sample(
+        image: &ImageSampler<'_>,
+        x: u32,
+        y: u32,
+        warp: Option<ImageWarp>,
+        scale: Option<f32>,
+    ) -> Option<Rgba<u8>> {
+        #[cfg(target_os = "linux")]
+        if scale.is_none() && image.has_authored_sdr() {
+            return if let Some(warp) = warp {
+                warp.sample_with((image.image.width(), image.image.height()), x, y, |x, y| {
+                    Some(image.sdr_pixel(x, y))
+                })
+                .map(|sample| raster::preview_pixel(sample, None))
+            } else {
+                image.image.get_pixel_checked(x, y).copied()
+            };
+        }
+        let sample = if let Some(warp) = warp {
+            warp.sample(image, x, y)
+        } else {
+            image.pixel(x, y)
+        };
+        sample.map(|sample| raster::preview_pixel(sample, scale))
+    }
+
+    #[cfg(all(target_os = "linux", feature = "bridge"))]
+    pub(crate) fn inspect_preview(
+        self,
+        image: &ImageSampler<'_>,
+        side: usize,
+        [x, y]: [u32; 2],
+        warp: Option<ImageWarp>,
+        exposure: Option<f32>,
+    ) -> Option<[u8; 4]> {
+        let warp = warp.filter(|_| side == 1);
+        let [x, y] = if warp.is_some() {
+            [x, y]
+        } else {
+            let [ox, oy] = self.offsets[side];
+            [x.checked_sub(ox)?, y.checked_sub(oy)?]
+        };
+        if warp.is_none() && exposure.is_none() && !image.has_raster_transform() {
+            return at_pixel(image.image, x, y);
+        }
+        Self::display_sample(image, x, y, warp, exposure.map(f32::exp2)).map(|p| p.0)
+    }
+
+    #[cfg(all(feature = "bridge", any(not(target_os = "linux"), test)))]
+    pub(crate) fn display_pixel(sample: [f32; 4]) -> [u8; 4] {
+        raster::preview_pixel(sample, None).0
     }
 
     pub fn difference(self, images: [&RgbaImage; 2], absolute: bool) -> Result<ImageMask, String> {
@@ -139,7 +250,7 @@ impl ImageCanvas {
         })
     }
 
-    #[cfg(feature = "macos-bridge")]
+    #[cfg(feature = "bridge")]
     pub(crate) fn difference_precise(
         self,
         images: [&ImageAsset; 2],
@@ -147,21 +258,29 @@ impl ImageCanvas {
         color: [u8; 3],
         warp: Option<ImageWarp>,
     ) -> Result<ImageMask, String> {
+        let samples = images.map(ImageAsset::sampler);
+        #[cfg(target_os = "linux")]
+        let tolerance = if samples
+            .iter()
+            .any(|image| image.icc_applied() == Some(true))
+        {
+            0.0000005
+        } else {
+            0.0
+        };
+        #[cfg(not(target_os = "linux"))]
+        let tolerance = 0.0;
         self.difference_mask(absolute, color, |x, y| {
-            let [a, b] = [0, 1].map(|side| {
-                if let Some(warp) = warp.filter(|_| side == 1) {
-                    return warp.sample(images[side], x, y);
-                }
-                let [ox, oy] = self.offsets[side];
-                images[side].comparison_pixel(x.checked_sub(ox)?, y.checked_sub(oy)?)
-            });
+            let [a, b] = [0, 1].map(|side| self.linear_pixel(&samples[side], side, x, y, warp));
             match (a, b) {
-                (Some(a), Some(b)) => Some(
-                    a.into_iter()
+                (Some(a), Some(b)) => {
+                    let delta = a
+                        .into_iter()
                         .zip(b)
                         .map(|(a, b)| (a - b).abs())
-                        .fold(0.0, f32::max),
-                ),
+                        .fold(0.0, f32::max);
+                    Some(if delta <= tolerance { 0.0 } else { delta })
+                }
                 (None, None) => None,
                 _ => Some(1.0),
             }

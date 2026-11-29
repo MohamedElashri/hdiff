@@ -8,24 +8,22 @@ license = "GPL-3.0-only"
 [lib]
 crate-type = ["rlib", "staticlib"]
 
-[[bin]]
-name = "hdiff"
-path = "src/main.rs"
-required-features = ["desktop"]
-
 [features]
-default = ["desktop"]
-desktop = ["dep:eframe", "dep:rfd"]
-macos-bridge = ["dep:serde", "dep:serde_json", "dep:base64", "dep:syntect"]
+bridge = ["dep:serde", "dep:serde_json", "dep:base64", "dep:syntect"]
+# Keep the original feature spelling for existing build commands.
+macos-bridge = ["bridge"]
 
 [dependencies]
-eframe = { optional = true, version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico", "pnm"] }
 similar = { version = "2.7.0", features = ["inline", "unicode"] }
-rfd = { version = "0.17.2", optional = true }
 walkdir = "2.5.0"
 tempfile = "3.27.0"
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 base64 = { version = "0.22", optional = true }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-onig"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+image = { version = "0.25.10", default-features = false, features = ["hdr"] }
+libc = "0.2"
+libloading = "0.8.9"

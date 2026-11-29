@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Capture to hdiff",
+  "version": "1.0",
+  "description": "Compare selected text or page HTML in the hdiff desktop app.",
+  "permissions": [
+    "contextMenus",
+    "scripting",
+    "activeTab",
+    "nativeMessaging"
+  ],
+  "background": {
+    "scripts": [
+      "capture.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "capture@hdiff.dev",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "websiteContent"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""Deliver a local desktop request to hdiff."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from urllib.parse import unquote, urlencode, urlsplit
+
+binary, action, *arguments = sys.argv[1:]
+
+
+def request_url(name, values=()):
+    query = urlencode(values)
+    return f"hdiff://{name}?{query}" if query else f"hdiff://{name}"
+
+
+def deliver(links):
+    token = os.environ.get("XDG_ACTIVATION_TOKEN")
+    startup_id = os.environ.get("DESKTOP_STARTUP_ID")
+    platform_data = []
+    if token:
+        platform_data.append(f'"activation-token": <{json.dumps(token, ensure_ascii=False)}>')
+    if startup_id:
+        platform_data.append(f'"desktop-startup-id": <{json.dumps(startup_id, ensure_ascii=False)}>')
+    try:
+        result = subprocess.run(
+            [
+                "gdbus", "call", "--session", "--timeout", "5",
+                "--dest", "dev.hdiff.shared-ui",
+                "--object-path", "/dev/hdiff/shared_ui",
+                "--method", "org.freedesktop.Application.Open",
+                json.dumps(links, ensure_ascii=False), "{" + ", ".join(platform_data) + "}",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def open_links(links, detach=False):
+    if any(urlsplit(link).scheme != "hdiff" for link in links):
+        sys.exit("Provide an hdiff:// link.")
+    if not deliver(links):
+        command = [binary, "--url", *links]
+        if detach:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        else:
+            os.execv(binary, command)
+
+
+def store_text(contents):
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not os.path.isabs(runtime):
+        runtime = "/tmp"
+    directory = os.path.join(runtime, f"hdiff-intake-{os.getuid()}")
+    try:
+        os.mkdir(directory, 0o700)
+    except FileExistsError:
+        pass
+    folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        status = os.fstat(folder)
+        if status.st_uid != os.getuid() or stat.S_IMODE(status.st_mode) & 0o077:
+            raise ValueError("The shared text directory must be private.")
+        if runtime == "/tmp":
+            for name in os.listdir(folder):
+                if not re.fullmatch(r"[0-9a-f-]{36}", name):
+                    continue
+                try:
+                    if time.time() - os.stat(name, dir_fd=folder, follow_symlinks=False).st_mtime > 3600:
+                        os.unlink(name, dir_fd=folder)
+                except FileNotFoundError:
+                    pass
+        token = str(uuid.uuid4())
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+        with os.fdopen(os.open(token, flags, 0o600, dir_fd=folder), "wb") as target:
+            try:
+                target.write(contents)
+                target.flush()
+            except OSError:
+                os.unlink(token, dir_fd=folder)
+                raise
+        return token
+    finally:
+        os.close(folder)
+
+
+def snapshot_folder(source, target, git):
+    shutil.copytree(source, target, symlinks=True)
+    if not git or not source.parent.name.startswith("git-difftool."):
+        return
+    # Git's directory diff can contain links to regular working-tree files.
+    worktree = Path.cwd().resolve()
+    for folder, _, names in os.walk(target):
+        for name in names:
+            link = Path(folder) / name
+            if link.is_symlink():
+                endpoint = (source / link.relative_to(target)).resolve()
+                if endpoint.is_relative_to(worktree) and endpoint.is_file():
+                    link.unlink()
+                    shutil.copyfile(endpoint, link)
+
+
+def snapshot_inputs(paths, directory, snapshots, git=False):
+    temporary_roots = {"/tmp", "/var/tmp", os.path.realpath(tempfile.gettempdir())}
+    result = []
+    for side, (path, snapshot) in enumerate(zip(paths, snapshots, strict=True)):
+        if path == "-":
+            if paths.count("-") != 1:
+                raise ValueError("Use standard input for only one side.")
+            target = directory / "Standard Input"
+            with target.open("wb") as output:
+                shutil.copyfileobj(sys.stdin.buffer, output)
+            result.append(str(target))
+            continue
+        source = Path(os.path.abspath(path))
+        if source == Path("/dev/null"):
+            result.append(str(source))
+            continue
+        if not source.is_file() and not source.is_dir():
+            raise ValueError(f"Comparison input is not a file or directory: {source}")
+        resolved = source.resolve()
+        temporary = any(resolved.is_relative_to(root) or source.is_relative_to(root) for root in temporary_roots)
+        if snapshot is False or (snapshot is None and not temporary and not (git and source.is_dir())):
+            result.append(str(source))
+            continue
+        target = directory / str(side) / source.name
+        target.parent.mkdir()
+        if source.is_dir():
+            snapshot_folder(source, target, git)
+        else:
+            shutil.copyfile(source, target)
+        result.append(str(target))
+    return result
+
+
+def pair_worker(arguments):
+    fd, encoded = arguments
+    paths, snapshots, git, detach, label, relatives = json.loads(encoded)
+    with os.fdopen(int(fd), "w", encoding="utf-8") as ready:
+        try:
+            with tempfile.TemporaryDirectory(prefix="hdiff-pair-") as location:
+                inputs = snapshot_inputs(paths, Path(location), snapshots, git=git)
+                if relatives is not None:
+                    fields = [("label", label or "External Changeset")]
+                    fields.extend(("path", path) for path in inputs)
+                    fields.extend(("relative", path or "") for path in relatives)
+                    command = ["--url", request_url("batch", fields)]
+                elif len(inputs) == 2 and label is None and (git or matching_category(inputs)):
+                    command = ["--pair", *inputs]
+                else:
+                    fields = [("label", label)] if label else []
+                    fields.extend(("path", path) for path in inputs)
+                    command = ["--url", request_url("compare", fields)]
+                with subprocess.Popen(
+                    [binary, "--no-recovery", *command],
+                    env={**os.environ, "HDIFF_SNAPSHOT_DIR": location},
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL if detach else None,
+                    stderr=subprocess.DEVNULL if detach else None,
+                ) as child:
+                    ready.write("ready\n")
+                    ready.close()
+                    status = child.wait()
+                    return status if status >= 0 else 128 - status
+        except (OSError, ValueError) as error:
+            if not ready.closed:
+                ready.write(str(error))
+            else:
+                print(error, file=sys.stderr)
+            return 2
+
+
+def launch_pair(paths, snapshots, git, wait, label=None, relatives=None):
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, encoding="utf-8") as ready:
+        try:
+            worker = subprocess.Popen(
+                [sys.executable, __file__, binary, "pair-worker", str(write_fd),
+                 json.dumps([paths, snapshots, git, not wait, label, relatives])],
+                stdin=None if "-" in paths else subprocess.DEVNULL,
+                stdout=None if wait else subprocess.DEVNULL,
+                stderr=None if wait else subprocess.DEVNULL,
+                pass_fds=(write_fd,),
+                start_new_session=True,
+            )
+        finally:
+            os.close(write_fd)
+        status = ready.read()
+    if status != "ready\n":
+        worker.wait()
+        sys.exit(status or "Could not start hdiff.")
+    return worker.wait() if wait else 0
+
+
+def git_ancestor():
+    pid = os.getppid()
+    git = None
+    while pid > 1:
+        try:
+            record = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+            command, fields = record.rsplit(")", 1)
+            fields = fields.split()
+            name = command.split("(", 1)[1]
+            if name == "git" or name.startswith("git-difftool"):
+                git = (pid, int(fields[19]))
+            pid = int(fields[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return git
+
+
+def grouped_pair(paths, snapshots, relative, group=None, label=None, git=True):
+    ancestor = git_ancestor() if git else None
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    identity = f"{boot}:{ancestor}:{os.getcwd()}" if ancestor else str(uuid.uuid4())
+    identifier = group or "git-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
+    counter = os.environ.get("GIT_DIFF_PATH_COUNTER", "")
+    total = os.environ.get("GIT_DIFF_PATH_TOTAL", "")
+
+    state = Path(os.environ.get("XDG_STATE_HOME", ""))
+    if not state.is_absolute():
+        state = Path.home() / ".local/state"
+    root = state / "hdiff" / "difftool"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Keep the storage name independent of user-chosen changeset IDs.
+    key = identifier if git and group is None else "git-" + hashlib.sha256(
+        f"changeset:{identifier}".encode()).hexdigest()[:32]
+    directory = root / key
+    with (root / "lock").open("a") as catalog:
+        fcntl.flock(catalog, fcntl.LOCK_EX)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        lock = (directory / "lock").open("a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    with lock:
+        os.utime(lock.fileno())
+        location = Path(tempfile.mkdtemp(dir=directory))
+        try:
+            inputs = snapshot_inputs(paths, location, snapshots, git=git)
+            fields = [("id", identifier), ("label", label or (f"Git · {Path.cwd().name}" if git else "External Changeset"))]
+            if relative:
+                fields.append(("relative", relative))
+            if git:
+                if not ancestor or (counter == total and total.isdecimal() and int(total) > 0):
+                    fields.append(("done", "1"))
+                else:
+                    fields.extend([("pid", ancestor[0]), ("start", ancestor[1]), ("boot", boot)])
+            fields.extend(("path", path) for path in inputs)
+            link = request_url("changeset", fields)
+            if not deliver([link]):
+                # Start the primary instance, then wait for it to accept the update.
+                # Passing the same pair at startup and over D-Bus is safe by relative path.
+                child = subprocess.Popen(
+                    [binary, "--url", link], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                )
+                deadline = time.monotonic() + 15
+                while not deliver([link]):
+                    if child.poll() is not None or time.monotonic() >= deadline:
+                        raise ValueError("The hdiff desktop could not accept the Git comparison.")
+                    time.sleep(0.1)
+        except (OSError, ValueError):
+            shutil.rmtree(location)
+            raise
+        if not any(Path(path).is_relative_to(location) for path in inputs):
+            location.rmdir()
+
+
+IMAGE_SUFFIXES = {
+    ".png", ".jpeg", ".jpg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico",
+    ".heic", ".heif", ".avif", ".hdr", ".pnm", ".ppm", ".pgm", ".pbm", ".pam",
+}
+
+
+def matching_category(paths):
+    def category(path):
+        source = Path(path)
+        if source.is_dir():
+            return "folder"
+        return "image" if source.suffix.lower() in IMAGE_SUFFIXES else "file"
+
+    return "/dev/null" in paths or len({category(path) for path in paths}) == 1
+
+
+def stdin_has_source():
+    info = os.fstat(0)
+    return stat.S_ISREG(info.st_mode) or stat.S_ISFIFO(info.st_mode) or stat.S_ISSOCK(info.st_mode)
+
+
+def changeset_id(value):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
+        raise ValueError("Use 1–80 letters, digits, underscores, or hyphens for ID.")
+    return value
+
+
+def comparison_arguments(mode, args):
+    parser = argparse.ArgumentParser(prog=f"hdiffctl {mode}")
+    parser.add_argument("--wait", "-w", dest="wait", action="store_true", default=mode == "git-diff")
+    parser.add_argument("--no-wait", "-W", dest="wait", action="store_false")
+    parser.add_argument("--label", "-l")
+    parser.add_argument("--relative-path")
+    parser.add_argument("--UUID", "--uuid", dest="uuid", type=changeset_id)
+    parser.add_argument("--no-stdin", action="store_true")
+    parser.add_argument("--snapshot", "-s", action="store_true", help="copy the preceding input")
+    parser.add_argument("--no-snapshot", "-S", action="store_true", help="use the preceding input in place")
+    parser.add_argument("--filelist", action="store_true", help="start a file pair in a changeset")
+    parser.add_argument("files", nargs="*", metavar="FILE")
+    snapshots, paths, relatives, boundaries, options = [], [], [], [], []
+    default = None
+    positional = False
+    tokens = iter(args)
+    for token in tokens:
+        if positional or not token.startswith("-") or token == "-":
+            paths.append(token)
+            snapshots.append(default)
+        elif token == "--":
+            positional = True
+        elif token in ("-s", "--snapshot", "-S", "--no-snapshot"):
+            copy = token in ("-s", "--snapshot")
+            if len(paths) > (boundaries[-1] if boundaries else 0):
+                snapshots[-1] = copy
+            elif not boundaries:
+                default = copy
+            else:
+                parser.error(f"{token} must follow a file in its file list.")
+        elif token == "--filelist":
+            boundaries.append(len(paths))
+            relatives.append(None)
+        elif token in ("--label", "-l", "--relative-path", "--UUID", "--uuid"):
+            value = next(tokens, None)
+            if value is None:
+                parser.error(f"{token} requires a value.")
+            if token == "--relative-path" and boundaries:
+                relatives[-1] = value
+            else:
+                options.append(f"{'--label' if token == '-l' else token}={value}")
+        elif token.startswith("--relative-path=") and boundaries:
+            relatives[-1] = token.split("=", 1)[1]
+        else:
+            options.append(token)
+    flags = parser.parse_args(options)
+    if mode == "--changeset":
+        if not boundaries or boundaries[0] != 0 or any(
+            end - start != 2 for start, end in zip(boundaries, [*boundaries[1:], len(paths)])
+        ):
+            parser.error("Use --filelist [--relative-path PATH] A B for each file pair.")
+    elif boundaries:
+        parser.error("--filelist is for --changeset.")
+    if mode == "--diff" and not flags.no_stdin and "-" not in paths and stdin_has_source():
+        paths.insert(0, "-")
+        snapshots.insert(0, None)
+    if paths.count("-") > 1 or (flags.no_stdin and "-" in paths):
+        parser.error("Specify standard input once and omit --no-stdin when using it.")
+    if not paths or (mode not in ("--diff", "--changeset") and len(paths) != 2):
+        parser.error("Provide at least one comparison input." if mode == "--diff" else "Provide two comparison inputs.")
+    return flags, paths, snapshots, relatives
+
+
+def compare_pair(arguments):
+    mode, *args = arguments
+    try:
+        flags, paths, snapshots, relatives = comparison_arguments(mode, args)
+        git = mode in ("git-diff", "--git-difftool")
+        folders = all(Path(path).is_dir() for path in paths)
+        partial = mode == "--partial-changeset"
+        if not flags.wait and (partial or (mode == "--git-difftool" and not folders)):
+            group = flags.uuid
+            relative = flags.relative_path
+            if partial and group is None:
+                group = f"process-{os.getppid()}-{Path('/proc/sys/kernel/random/boot_id').read_text().strip()}"
+            if git and relative is None:
+                relative = Path(paths[1] if paths[1] != "/dev/null" else paths[0]).name
+            grouped_pair(paths, snapshots, relative, group=group, label=flags.label, git=git)
+            return 0
+        if partial:
+            relatives = [flags.relative_path]
+        return launch_pair(paths, snapshots, git, flags.wait, flags.label, relatives or None)
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))
+
+
+if action == "url":
+    if len(arguments) != 1:
+        sys.exit("Usage: hdiffctl open-url HDIFF_URL")
+    open_links(arguments)
+elif action in ("welcome", "clipboard", "add-clipboard"):
+    if arguments:
+        sys.exit(f"hdiffctl {action} does not accept file arguments.")
+    if action == "add-clipboard":
+        open_links([request_url("clipboard", [("front", "1")])])
+    else:
+        open_links([request_url(action)])
+elif action == "pair":
+    sys.exit(compare_pair(arguments))
+elif action == "pair-worker":
+    sys.exit(pair_worker(arguments))
+elif action == "stdin":
+    parser = argparse.ArgumentParser(prog="hdiffctl stdin")
+    parser.add_argument("--name", default="Standard Input")
+    parser.add_argument("--label")
+    parser.add_argument("--front", action="store_true")
+    parser.add_argument("--detach", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("file", nargs="?")
+    options = parser.parse_args(arguments)
+    limit = 8 * 1024 * 1024
+    contents = sys.stdin.buffer.read(limit + 1)
+    try:
+        if len(contents) > limit or b"\x00" in contents:
+            raise ValueError("Shared text must contain no NUL bytes and be at most 8 MiB.")
+        contents.decode("utf-8")
+        fields = [("token", store_text(contents)), ("name", options.name[:150])]
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))
+    if options.label:
+        fields.append(("label", options.label[:150]))
+    if options.front:
+        fields.append(("front", "1"))
+    if options.file:
+        fields.append(("path", os.path.abspath(options.file)))
+    open_links([request_url("intake", fields)], detach=options.detach)
+elif action == "finish-changeset":
+    parser = argparse.ArgumentParser(prog="hdiffctl --mark-changeset-as-closed")
+    parser.add_argument("id", type=changeset_id)
+    options = parser.parse_args(arguments)
+    open_links([request_url("changeset", [("id", options.id), ("done", "1")])], detach=True)
+elif action == "changeset":
+    parser = argparse.ArgumentParser(prog="hdiffctl changeset-update")
+    parser.add_argument("--done", action="store_true")
+    parser.add_argument("id")
+    parser.add_argument("label")
+    parser.add_argument("paths", nargs="*")
+    options = parser.parse_args(arguments)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", options.id):
+        parser.error("Use 1–80 letters, digits, underscores, or hyphens for ID.")
+    if len(options.paths) % 2 or (not options.paths and not options.done):
+        parser.error("Supply A/B pairs, or use --done to finish an existing changeset.")
+    fields = [("id", options.id), ("label", options.label[:150])]
+    if options.done:
+        fields.append(("done", "1"))
+    fields.extend(("path", os.path.abspath(path)) for path in options.paths)
+    open_links([request_url("changeset", fields)], detach=True)
+elif action == "local":
+    parser = argparse.ArgumentParser(prog="hdiffctl --open")
+    parser.add_argument("--label", "-l")
+    parser.add_argument("paths", nargs="*")
+    options = parser.parse_intermixed_args(arguments)
+    fields = [("label", options.label)] if options.label else []
+    fields.extend(("path", os.path.abspath(path)) for path in options.paths)
+    open_links([request_url("compare", fields) if options.paths else request_url("welcome")])
+elif action == "desktop":
+    links = []
+    paths = []
+    for argument in arguments:
+        url = urlsplit(argument)
+        if url.scheme == "hdiff":
+            links.append(argument)
+        elif url.scheme == "file" and url.netloc in ("", "localhost") and url.path.startswith("/"):
+            paths.append(unquote(url.path))
+        elif not url.scheme:
+            paths.append(os.path.abspath(argument))
+        else:
+            sys.exit("hdiff can open only local files and hdiff links.")
+    if paths:
+        links.append(request_url("compare", [("path", path) for path in paths]))
+    if not links:
+        links.append(request_url("welcome"))
+    open_links(links)
+else:
+    sys.exit("Unknown hdiff desktop request.")

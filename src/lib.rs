@@ -2,9 +2,9 @@ pub mod files;
 pub mod images;
 pub mod text_diff;
 
-#[cfg(feature = "macos-bridge")]
+#[cfg(feature = "bridge")]
 mod bridge;
-#[cfg(feature = "macos-bridge")]
+#[cfg(feature = "bridge")]
 mod syntax;
-#[cfg(feature = "macos-bridge")]
+#[cfg(feature = "bridge")]
 mod syntax_themes;

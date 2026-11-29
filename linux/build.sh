@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+
+profile=${1:-release}
+case "$profile" in
+    debug|release) action=build ;;
+    test) action=test; profile=debug ;;
+    *) printf 'Unknown build profile %s\n' "$profile" >&2; exit 2 ;;
+esac
+
+linux_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+root=$(dirname "$linux_dir")
+cargo=${CARGO:-cargo}
+swift=${HDIFF_SWIFT:-swift}
+rust_dir="$root/target/linux-core"
+swift_dir="$root/target/linux-swift"
+
+# Include the engine's fingerprint in the link flags so SwiftPM relinks
+# after a Rust-only change.
+"$cargo" build --manifest-path "$root/Cargo.toml" --target-dir "$rust_dir" \
+    --locked --release --no-default-features --features bridge --lib
+fingerprint=$(sha256sum "$rust_dir/release/libhdiff.a" | cut -c1-16)
+set -- --package-path "$linux_dir" --scratch-path "$swift_dir" --configuration "$profile" \
+    --only-use-versions-from-resolved-file \
+    -Xlinker "-L$rust_dir/release" -Xlinker --defsym -Xlinker "hdiff_core_build=0x$fingerprint"
+if [ "$action" = test ]; then
+    exec "$swift" test "$@"
+fi
+"$swift" build "$@" --product HDiffSharedUI
+bin_dir=$("$swift" build "$@" --show-bin-path)
+# Keep Poppler and its codecs in a separate process from SwiftPM's bundled codecs.
+helper="$bin_dir/hdiff-pdf-preview"
+temporary=$(mktemp "$bin_dir/hdiff-pdf-preview.XXXXXX")
+trap 'rm -f "$temporary"' EXIT
+# pkg-config emits the individual compiler flags for the system libraries.
+flags=$("${PKG_CONFIG:-pkg-config}" --cflags --libs gio-2.0 cairo)
+"${CC:-cc}" -O2 "$linux_dir/pdf-preview.c" $flags -ldl -lm -o "$temporary"
+mv -f "$temporary" "$helper"
+mkdir -p "$root/target/$profile"
+ln -sfn "$bin_dir/HDiffSharedUI" "$root/target/$profile/hdiff"

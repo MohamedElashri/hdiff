@@ -1,4 +1,4 @@
-#[cfg(feature = "macos-bridge")]
+#[cfg(feature = "bridge")]
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -9,7 +9,7 @@ use similar::{Algorithm, ChangeTag, DiffOp, DiffTag, TextDiff, capture_diff_slic
 pub const CONTEXT: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub enum Kind {
     Same,
     Modified,
@@ -18,7 +18,7 @@ pub enum Kind {
 }
 
 #[derive(Clone, Default)]
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub struct Line {
     pub index: usize,
     pub text: String,
@@ -26,7 +26,7 @@ pub struct Line {
 }
 
 #[derive(Clone)]
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub struct Row {
     pub left: Option<Line>,
     pub right: Option<Line>,
@@ -35,7 +35,7 @@ pub struct Row {
 }
 
 #[derive(Clone)]
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub struct Change {
     pub row: usize,
     pub left: Range<usize>,
@@ -116,7 +116,7 @@ impl Diff {
         Self::with_operations(left, right, |a, b| operations(a, b, ignore))
     }
 
-    #[cfg(feature = "macos-bridge")]
+    #[cfg(feature = "bridge")]
     pub fn new_ignoring_line_edges(left: &str, right: &str) -> Self {
         Self::with_operations(left, right, |a, b| {
             let old: Vec<_> = a.iter().map(|line| line.trim()).collect();
@@ -195,7 +195,7 @@ impl Diff {
             .to_string()
     }
 
-    #[cfg(feature = "macos-bridge")]
+    #[cfg(feature = "bridge")]
     pub fn plan_edits(
         &self,
         choices: &BTreeMap<usize, Choice>,
@@ -248,7 +248,7 @@ impl Diff {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub enum Choice {
     A,
     B,
@@ -259,7 +259,7 @@ pub enum Choice {
 }
 
 #[derive(Clone)]
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub enum Part {
     Same(String),
     Review {
@@ -273,11 +273,11 @@ pub enum Part {
 #[derive(Default)]
 pub struct Merge {
     pub parts: Vec<Part>,
-    #[cfg(feature = "macos-bridge")]
+    #[cfg(feature = "bridge")]
     inherited_sources: BTreeMap<usize, (usize, String)>,
 }
 
-#[cfg(feature = "macos-bridge")]
+#[cfg(feature = "bridge")]
 #[derive(serde::Serialize)]
 pub struct MergeViewRegion<'a> {
     index: Option<usize>,
@@ -354,7 +354,7 @@ impl Merge {
             .collect();
         Self {
             parts,
-            #[cfg(feature = "macos-bridge")]
+            #[cfg(feature = "bridge")]
             inherited_sources: BTreeMap::new(),
         }
     }
@@ -380,7 +380,7 @@ impl Merge {
         }
         edits.sort_by_key(|e| (e.base.start, e.base.end));
         let mut parts = Vec::new();
-        #[cfg(feature = "macos-bridge")]
+        #[cfg(feature = "bridge")]
         let mut inherited_sources = BTreeMap::new();
         let mut pos = 0;
         let mut i = 0;
@@ -404,11 +404,11 @@ impl Merge {
             if a == b {
                 parts.push(Part::Same(a));
             } else if b == original {
-                #[cfg(feature = "macos-bridge")]
+                #[cfg(feature = "bridge")]
                 inherited_sources.insert(parts.len(), (1, b));
                 parts.push(Part::Same(a));
             } else if a == original {
-                #[cfg(feature = "macos-bridge")]
+                #[cfg(feature = "bridge")]
                 inherited_sources.insert(parts.len(), (0, a));
                 parts.push(Part::Same(b));
             } else {
@@ -425,7 +425,7 @@ impl Merge {
         }
         Self {
             parts,
-            #[cfg(feature = "macos-bridge")]
+            #[cfg(feature = "bridge")]
             inherited_sources,
         }
     }
@@ -441,7 +441,7 @@ impl Merge {
         self.result_with_labels("A", "B")
     }
 
-    #[cfg(feature = "macos-bridge")]
+    #[cfg(feature = "bridge")]
     pub fn view_regions(&self) -> Vec<MergeViewRegion<'_>> {
         self.parts
             .iter()
@@ -496,7 +496,7 @@ impl Merge {
     }
 }
 
-#[cfg_attr(feature = "macos-bridge", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bridge", derive(serde::Serialize, serde::Deserialize))]
 pub struct MergeDraft {
     pub text: String,
     pub needs_review: bool,
@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(Merge::three(base, a, b).unresolved(), 1);
     }
 
-    #[cfg(feature = "macos-bridge")]
+    #[cfg(feature = "bridge")]
     #[test]
     fn merge_view_regions_preserve_all_three_documents() {
         let base = "head\na-old\nanchor-a\nconflict\nanchor-b\nb-old\ntail\n";

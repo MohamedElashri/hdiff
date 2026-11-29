@@ -1,0 +1,390 @@
+#!/usr/bin/python3
+"""GTK desktop indicator and optional XDG Portal shortcuts for hdiff."""
+
+import ctypes
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as Indicator, Gdk, Gio, GLib, Gtk
+except (ImportError, ValueError) as error:
+    sys.exit(f"hdiff Companion requires GTK 3 and Ayatana AppIndicator introspection: {error}")
+
+DESKTOP = "org.freedesktop.portal.Desktop"
+OBJECT = "/org/freedesktop/portal/desktop"
+SHORTCUTS = "org.freedesktop.portal.GlobalShortcuts"
+REQUEST = "org.freedesktop.portal.Request"
+ACTIONS = {
+    "compare": ("New Comparison", "--welcome"),
+    "clipboard": ("Compare Clipboard Text", "--clipboard"),
+    "drop": ("Show Drop Window", "companion", "--drop-window"),
+}
+HERE = Path(__file__).resolve().parent
+
+
+def launch(action, activation_token=None):
+    invoke(ACTIONS[action][1:], activation_token)
+
+
+def invoke(arguments, activation_token=None):
+    launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+    if activation_token:
+        launcher.setenv("XDG_ACTIVATION_TOKEN", activation_token, True)
+    return launcher.spawnv([str(HERE / "hdiffctl"), *arguments])
+
+
+class GlobalShortcuts:
+    def __init__(self, notify):
+        self.notify = notify
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.session = None
+        self.pending = False
+        self.listener = self.bus.signal_subscribe(
+            DESKTOP, SHORTCUTS, "Activated", OBJECT, None,
+            Gio.DBusSignalFlags.NONE, self.activated,
+        )
+
+    def configure(self):
+        if self.pending:
+            return
+        self.close_session()
+        self.pending = True
+        session_token = "hdiff_" + uuid4().hex
+        self.request(
+            "CreateSession",
+            lambda options: GLib.Variant("(a{sv})", ({
+                **options, "session_handle_token": GLib.Variant("s", session_token)
+            },)),
+            self.bind,
+        )
+
+    def request(self, method, parameters, completed):
+        token = "hdiff_" + uuid4().hex
+        owner = self.bus.get_unique_name().lstrip(":").replace(".", "_")
+        request_path = f"{OBJECT}/request/{owner}/{token}"
+
+        def response(connection, sender, path, interface, name, value):
+            self.bus.signal_unsubscribe(subscription)
+            code, results = value.unpack()
+            if code == 0:
+                completed(results)
+            else:
+                self.failed("The desktop did not enable global shortcuts.")
+
+        subscription = self.bus.signal_subscribe(
+            DESKTOP, REQUEST, "Response", request_path, None,
+            Gio.DBusSignalFlags.NONE, response,
+        )
+        try:
+            self.bus.call_sync(
+                DESKTOP, OBJECT, SHORTCUTS, method,
+                parameters({"handle_token": GLib.Variant("s", token)}),
+                GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, 2000, None,
+            )
+        except GLib.Error as error:
+            self.bus.signal_unsubscribe(subscription)
+            self.failed(f"Global shortcuts are unavailable on this desktop. {error.message}")
+
+    def bind(self, results):
+        self.session = results.get("session_handle")
+        if not self.session:
+            self.failed("The desktop did not return a shortcut session.")
+            return
+        bindings = [
+            (action, {"description": GLib.Variant("s", label)})
+            for action, (label, *_) in ACTIONS.items()
+        ]
+        self.request(
+            "BindShortcuts",
+            lambda options: GLib.Variant("(oa(sa{sv})sa{sv})", (self.session, bindings, "", options)),
+            self.bound,
+        )
+
+    def bound(self, results):
+        self.pending = False
+        if not results.get("shortcuts"):
+            self.notify("No shortcuts were assigned.")
+
+    def activated(self, connection, sender, path, interface, name, value):
+        session, action, _, options = value.unpack()
+        if session == self.session and action in ACTIONS:
+            launch(action, options.get("activation_token"))
+
+    def failed(self, message):
+        self.pending = False
+        self.close_session()
+        self.notify(message)
+
+    def close_session(self):
+        if self.session:
+            self.bus.call(
+                DESKTOP, self.session, "org.freedesktop.portal.Session", "Close",
+                None, None, Gio.DBusCallFlags.NONE, 2000, None, None, None,
+            )
+            self.session = None
+
+
+class X11DragMonitor:
+    """Watch XdndSelection ownership through XFixes on a separate X connection."""
+
+    class Event(ctypes.Structure):
+        _fields_ = [
+            ("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+            ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("subtype", ctypes.c_int),
+            ("owner", ctypes.c_ulong), ("selection", ctypes.c_ulong),
+            ("timestamp", ctypes.c_ulong), ("selection_timestamp", ctypes.c_ulong),
+        ]
+
+    def __init__(self, changed):
+        self.changed = changed
+        x = self.x = ctypes.CDLL("libX11.so.6")
+        fixes = ctypes.CDLL("libXfixes.so.3")
+        display = ctypes.c_void_p
+        ulong = ctypes.c_ulong
+        void = ctypes.c_void_p
+        integer = ctypes.c_int
+        signatures = (
+            (x.XOpenDisplay, display, [ctypes.c_char_p]),
+            (x.XCloseDisplay, integer, [display]),
+            (x.XDefaultRootWindow, ulong, [display]),
+            (x.XConnectionNumber, integer, [display]),
+            (x.XInternAtom, ulong, [display, ctypes.c_char_p, integer]),
+            (x.XNextEvent, integer, [display, void]),
+            (x.XPending, integer, [display]),
+            (x.XFlush, integer, [display]),
+            (fixes.XFixesQueryExtension, integer, [display, ctypes.POINTER(integer), ctypes.POINTER(integer)]),
+            (fixes.XFixesSelectSelectionInput, None, [display, ulong, ulong, ulong]),
+        )
+        for function, result, types in signatures:
+            function.restype = result
+            function.argtypes = types
+        self.display = x.XOpenDisplay(None)
+        if not self.display:
+            raise OSError("Could not connect to the X11 display.")
+        event, error = integer(), integer()
+        if not fixes.XFixesQueryExtension(self.display, ctypes.byref(event), ctypes.byref(error)):
+            x.XCloseDisplay(self.display)
+            raise OSError("The X11 server does not support XFixes selection notifications.")
+        self.event_type = event.value
+        atom = x.XInternAtom(self.display, b"XdndSelection", 0)
+        root = x.XDefaultRootWindow(self.display)
+        fixes.XFixesSelectSelectionInput(self.display, root, atom, 0b111)
+        x.XFlush(self.display)
+        self.source = GLib.io_add_watch(x.XConnectionNumber(self.display), GLib.PRIORITY_DEFAULT,
+                                        GLib.IO_IN, self.read_events)
+
+    def read_events(self, _channel, _condition):
+        buffer = (ctypes.c_long * 24)()
+        while self.x.XPending(self.display):
+            self.x.XNextEvent(self.display, ctypes.byref(buffer))
+            event = self.Event.from_buffer(buffer)
+            if event.type == self.event_type:
+                self.changed(bool(event.owner))
+        return GLib.SOURCE_CONTINUE
+
+    def close(self):
+        GLib.source_remove(self.source)
+        self.x.XCloseDisplay(self.display)
+
+
+class DropWindow(Gtk.ApplicationWindow):
+    def __init__(self, application):
+        super().__init__(application=application, title="hdiff Drop Window")
+        self.set_default_size(350, 124)
+        self.set_keep_above(True)
+        self.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        self.connect("delete-event", self.hide_on_delete)
+        self.pinned = False
+        self.title = Gtk.Label(label="Drop files or text to compare")
+        self.title.get_style_context().add_class("title")
+        self.detail = Gtk.Label(label="Drop two files to open a comparison.")
+        self.button = Gtk.Button.new_with_label("Hide")
+        self.button.connect("clicked", self.hidden)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=14)
+        for child in (self.title, self.detail, self.button):
+            box.pack_start(child, False, False, 0)
+        self.add(box)
+        self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+        self.drag_dest_add_uri_targets()
+        self.drag_dest_add_text_targets()
+        self.connect("drag-motion", self.drag_motion)
+        self.connect("drag-leave", self.drag_leave)
+        self.connect("drag-data-received", self.receive)
+
+    def show_drop(self, pinned):
+        self.pinned |= pinned
+        if not self.get_visible():
+            self.set_focus_on_map(pinned)
+            self.show_all()
+        if pinned:
+            self.present()
+
+    def hidden(self, *_arguments):
+        self.pinned = False
+        self.hide()
+
+    def hide_on_delete(self, *_arguments):
+        self.hidden()
+        return True
+
+    def drag_motion(self, *_arguments):
+        self.detail.set_text("Release to open in hdiff")
+        self.get_style_context().add_class("suggested-action")
+        return False
+
+    def drag_leave(self, *_arguments):
+        self.detail.set_text("Drop two files to open a comparison.")
+        self.get_style_context().remove_class("suggested-action")
+
+    def receive(self, _widget, context, _x, _y, selection, _info, timestamp):
+        success = False
+        try:
+            uris = selection.get_uris()
+            text = None if uris else selection.get_text()
+            if uris:
+                from urllib.parse import urlsplit
+                if not all(urlsplit(uri).scheme == "file" and urlsplit(uri).netloc in ("", "localhost") for uri in uris):
+                    raise ValueError("Drop local files or plain text.")
+                invoke(["desktop-open", *uris])
+                success = True
+            elif text is not None and len(text.encode("utf-8")) <= 8 * 1024 * 1024:
+                process = Gio.Subprocess.new(
+                    [str(HERE / "hdiffctl"), "stdin", "--detach", "--name", "Dropped Text", "--front"],
+                    Gio.SubprocessFlags.STDIN_PIPE,
+                )
+                process.communicate_utf8_async(text, None, self.text_received)
+                success = True
+        except (GLib.Error, ValueError) as error:
+            self.detail.set_text(str(error))
+        Gtk.drag_finish(context, success, False, timestamp)
+        if success:
+            self.detail.set_text("Sent to hdiff")
+
+    def text_received(self, process, result):
+        try:
+            process.communicate_utf8_finish(result)
+            if not process.get_successful():
+                self.detail.set_text("The dropped text could not be sent.")
+        except GLib.Error as error:
+            self.detail.set_text(error.message)
+
+
+class Companion(Gtk.Application):
+    __gtype_name__ = "HDiffCompanion"
+
+    def __init__(self):
+        super().__init__(application_id="dev.hdiff.companion", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.add_main_option("drop-window", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Show the drop window", None)
+        self.add_main_option("watch-drags", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Reveal the drop window during X11 file drags", None)
+        self.add_main_option("shortcuts", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+                             "Request portal global shortcuts", None)
+        self.indicator = None
+        self.shortcuts = None
+        self.drop = None
+        self.drag_monitor = None
+        self.dragging = False
+
+    def do_command_line(self, command_line):
+        options = command_line.get_options_dict()
+        self.activate()
+        if options.contains("drop-window"):
+            self.show_drop()
+        if options.contains("watch-drags"):
+            self.watch_drags()
+        if options.contains("shortcuts"):
+            self.configure()
+        return 0
+
+    def do_activate(self):
+        if self.indicator:
+            return
+        self.hold()
+        icon = HERE.parent / "assets" / "hdiff.svg"
+        self.indicator = Indicator.Indicator.new(
+            "hdiff", str(icon), Indicator.IndicatorCategory.APPLICATION_STATUS
+        )
+        self.indicator.set_status(Indicator.IndicatorStatus.ACTIVE)
+        self.indicator.set_title("hdiff")
+        menu = Gtk.Menu()
+        for action, (label, *_) in ACTIONS.items():
+            self.item(menu, label, self.show_drop if action == "drop" else lambda action=action: launch(action))
+        menu.append(Gtk.SeparatorMenuItem())
+        self.item(menu, "Reveal Drop Window During X11 Drags", self.watch_drags)
+        self.item(menu, "Configure Global Shortcuts…", self.configure)
+        self.item(menu, "Disable Global Shortcuts", self.disable_shortcuts)
+        self.item(menu, "Quit Companion", self.quit)
+        menu.show_all()
+        self.indicator.set_menu(menu)
+
+    @staticmethod
+    def item(menu, label, action):
+        item = Gtk.MenuItem.new_with_label(label)
+        item.connect("activate", lambda _: action())
+        menu.append(item)
+
+    def show_drop(self, pinned=True):
+        if self.drop is None:
+            self.drop = DropWindow(self)
+        self.drop.show_drop(pinned)
+
+    def watch_drags(self):
+        display = Gdk.Display.get_default()
+        if display is None or "X11" not in display.__gtype__.name:
+            self.notify("Drag-triggered reveal requires an X11 session. Open the drop window from the tray on Wayland.")
+            return
+        if self.drag_monitor is None:
+            try:
+                self.drag_monitor = X11DragMonitor(self.drag_changed)
+            except OSError as error:
+                self.notify(str(error))
+
+    def drag_changed(self, active):
+        self.dragging = active
+        if active:
+            self.show_drop(pinned=False)
+        else:
+            GLib.timeout_add(400, self.hide_unpinned)
+
+    def hide_unpinned(self):
+        if self.drop and not self.dragging and not self.drop.pinned:
+            self.drop.hide()
+        return GLib.SOURCE_REMOVE
+
+    def configure(self):
+        try:
+            if self.shortcuts is None:
+                self.shortcuts = GlobalShortcuts(self.notify)
+            self.shortcuts.configure()
+        except GLib.Error as error:
+            self.notify(error.message)
+
+    def disable_shortcuts(self):
+        if self.shortcuts and not self.shortcuts.pending:
+            self.shortcuts.close_session()
+
+    @staticmethod
+    def notify(message):
+        dialog = Gtk.MessageDialog(
+            message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE,
+            text="hdiff Companion", secondary_text=message,
+        )
+        dialog.connect("response", lambda widget, _: widget.destroy())
+        dialog.show()
+
+    def do_shutdown(self):
+        if self.drag_monitor:
+            self.drag_monitor.close()
+        if self.shortcuts:
+            self.shortcuts.close_session()
+        Gtk.Application.do_shutdown(self)
+
+
+if __name__ == "__main__":
+    sys.exit(Companion().run(sys.argv))

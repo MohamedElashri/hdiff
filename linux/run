@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+linux_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+"$linux_dir/build.sh" release
+exec "$linux_dir/../target/release/hdiff" "$@"

@@ -1,0 +1,93 @@
+#!/usr/bin/python3
+"""Manage hdiff's own GNOME custom shortcut entries."""
+import argparse
+from pathlib import Path
+import shlex
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, Gtk
+
+ROOT = "org.gnome.settings-daemon.plugins.media-keys"
+KEY = "custom-keybindings"
+PREFIX = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/hdiff-"
+ACTIONS = {
+    "compare": ("New Comparison", ["--welcome"]),
+    "clipboard": ("Compare Clipboard", ["--clipboard"]),
+    "drop": ("Show Drop Window", ["companion", "--drop-window"]),
+}
+
+
+def settings(path):
+    return Gio.Settings.new_with_path(ROOT + ".custom-keybinding", path)
+
+
+def canonical(accelerator):
+    key, modifiers = Gtk.accelerator_parse(accelerator)
+    if not key or not modifiers or not Gtk.accelerator_valid(key, modifiers):
+        raise ValueError("Use a GNOME accelerator with a modifier, such as <Super><Alt>h.")
+    return Gtk.accelerator_name(key, modifiers)
+
+
+arguments = argparse.ArgumentParser(prog="hdiffctl gnome-shortcut")
+verbs = arguments.add_subparsers(dest="operation", required=True)
+add = verbs.add_parser("set")
+add.add_argument("action", choices=ACTIONS)
+add.add_argument("accelerator")
+remove = verbs.add_parser("remove")
+remove.add_argument("action", choices=ACTIONS)
+options = arguments.parse_args()
+schemas = Gio.SettingsSchemaSource.get_default()
+if not schemas or not all(schemas.lookup(schema, True) for schema in (ROOT, ROOT + ".custom-keybinding")):
+    arguments.exit(1, "The GNOME custom keyboard shortcut schemas are unavailable.\n")
+
+root = Gio.Settings.new(ROOT)
+path = PREFIX + options.action + "/"
+paths = root.get_strv(KEY)
+label, command = ACTIONS[options.action]
+entry = settings(path)
+name = f"hdiff: {label}"
+launcher = str(Path(__file__).resolve().with_name("hdiffctl"))
+binding_command = shlex.join([launcher, *command])
+if path in paths and (entry.get_string("name") != name or entry.get_string("command") != binding_command):
+    arguments.exit(1, "The shortcut path is already in use. Manage that entry in GNOME Settings.\n")
+
+try:
+    if options.operation == "remove":
+        if path in paths:
+            if not root.is_writable(KEY) or not root.set_strv(KEY, [item for item in paths if item != path]):
+                raise ValueError("GNOME could not remove the shortcut.")
+            for field in ("name", "command", "binding"):
+                entry.reset(field)
+    else:
+        ready, _ = Gtk.init_check([])
+        if not ready:
+            raise ValueError("Open a GNOME desktop session before assigning a shortcut.")
+        accelerator = canonical(options.accelerator)
+        for other in paths:
+            existing = settings(other).get_string("binding")
+            if other == path or not existing:
+                continue
+            try:
+                assigned = canonical(existing)
+            except ValueError:
+                continue
+            if assigned == accelerator:
+                owner = settings(other).get_string("name") or "another custom shortcut"
+                raise ValueError(f"Already assigned to {owner}.")
+        fields = {"name": name, "command": binding_command, "binding": accelerator}
+        if not root.is_writable(KEY) or not all(entry.is_writable(field) for field in fields):
+            raise ValueError("GNOME keyboard shortcuts are locked.")
+        entry.delay()
+        if not all(entry.set_string(field, value) for field, value in fields.items()):
+            entry.revert()
+            raise ValueError("GNOME could not store the shortcut.")
+        entry.apply()
+        if path not in paths and not root.set_strv(KEY, [*paths, path]):
+            for field in fields:
+                entry.reset(field)
+            entry.apply()
+            raise ValueError("GNOME could not register the shortcut.")
+    Gio.Settings.sync()
+except ValueError as error:
+    arguments.exit(1, f"{error}\n")

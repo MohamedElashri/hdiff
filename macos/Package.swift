@@ -9,10 +9,13 @@ let package = Package(
         .executable(name: "hdiffctl", targets: ["HDiffCLI"]),
         .executable(name: "HDiffCompanion", targets: ["HDiffCompanion"]),
     ],
+    dependencies: [.package(path: "../shared-swift")],
     targets: [
         .systemLibrary(name: "HDiffCore"),
         .target(name: "HDiffIntake"),
-        .executableTarget(name: "HDiffMac", dependencies: ["HDiffCore", "HDiffIntake"]),
+        .executableTarget(name: "HDiffMac", dependencies: [
+            "HDiffCore", "HDiffIntake", .product(name: "HDiffTextSupport", package: "shared-swift"),
+        ]),
         .executableTarget(name: "HDiffCLI", dependencies: ["HDiffIntake"]),
         .executableTarget(name: "HDiffCompanion", dependencies: ["HDiffIntake"]),
         .testTarget(name: "HDiffMacTests", dependencies: ["HDiffMac", "HDiffCLI", "HDiffIntake"]),

@@ -1,0 +1,49 @@
+#include <glib/gstdio.h>
+#include <gtk/gtk.h>
+
+/* Test-only widget inspection. The smoke runner gives each app a private directory. */
+static void describe(GtkWidget *widget, GtkWidget *window, GString *rows) {
+    if (!gtk_widget_get_mapped(widget))
+        return;
+
+    const char *label = NULL;
+    if (GTK_IS_LABEL(widget))
+        label = gtk_label_get_text(GTK_LABEL(widget));
+    else if (GTK_IS_ENTRY(widget))
+        label = gtk_entry_get_placeholder_text(GTK_ENTRY(widget));
+    if (!label)
+        label = gtk_widget_get_tooltip_text(widget);
+
+    graphene_rect_t bounds;
+    if (label && gtk_widget_is_sensitive(widget) && gtk_widget_compute_bounds(widget, window, &bounds)
+        && bounds.size.width > 0 && bounds.size.height > 0) {
+        g_autofree char *escaped = g_strescape(label, NULL);
+        g_string_append_printf(rows, "%s\t%s\t%.0f\t%.0f\n", G_OBJECT_TYPE_NAME(widget), escaped,
+                               bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2);
+    }
+
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
+        describe(child, window, rows);
+}
+
+static gboolean capture(gpointer unused) {
+    (void)unused;
+    const char *trigger = g_getenv("HDIFF_SMOKE_TRIGGER");
+    const char *output = g_getenv("HDIFF_SMOKE_WIDGETS");
+    if (!gtk_is_initialized() || !trigger || !output || g_unlink(trigger) != 0)
+        return G_SOURCE_CONTINUE;
+
+    g_autoptr(GString) rows = g_string_new(NULL);
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint i = 0; i < g_list_model_get_n_items(windows); i++) {
+        g_autoptr(GtkWindow) window = g_list_model_get_item(windows, i);
+        if (gtk_window_is_active(window))
+            describe(GTK_WIDGET(window), GTK_WIDGET(window), rows);
+    }
+    g_file_set_contents(output, rows->str, rows->len, NULL);
+    return G_SOURCE_CONTINUE;
+}
+
+__attribute__((constructor)) static void install_probe(void) {
+    g_timeout_add(75, capture, NULL);
+}

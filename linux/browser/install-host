@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Register the local native host and build unpacked or signing-ready extensions."""
+import argparse
+import base64
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
+
+HERE = Path(__file__).resolve().parent
+CHROMIUM_DIRECTORIES = {
+    "chromium": "chromium",
+    "chrome": "google-chrome",
+    "chrome-for-testing": "google-chrome-for-testing",
+    "brave": "BraveSoftware/Brave-Browser",
+}
+
+
+def public_key():
+    return (HERE / "chromium-public-key.txt").read_text(encoding="ascii").strip()
+
+
+def chromium_id():
+    prefix = sha256(base64.b64decode(public_key(), validate=True)).hexdigest()[:32]
+    return prefix.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+
+
+def install(browser, profile):
+    source = HERE / "manifest.json"
+    settings = json.loads(source.read_text(encoding="utf-8"))["browser_specific_settings"]
+    if browser == "firefox":
+        directory = Path(os.environ.get("HDIFF_FIREFOX_NATIVE_DIR", Path.home() / ".mozilla/native-messaging-hosts"))
+        access = {"allowed_extensions": [settings["gecko"]["id"]]}
+    else:
+        config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+        if not config.is_absolute():
+            config = Path.home() / ".config"
+        directory = (profile or config / CHROMIUM_DIRECTORIES[browser]) / "NativeMessagingHosts"
+        access = {"allowed_origins": [f"chrome-extension://{chromium_id()}/"]}
+    if browser == "firefox" and profile:
+        raise ValueError("Firefox reads the native host from its user manifest directory. Use HDIFF_FIREFOX_NATIVE_DIR to change it.")
+    manifest = {
+        "name": "dev.hdiff.capture",
+        "description": "Capture selected text or page HTML in hdiff",
+        "path": str(HERE / "native-host"),
+        "type": "stdio",
+        **access,
+    }
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / "dev.hdiff.capture.json"
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as temporary:
+        temporary.write(json.dumps(manifest, indent=2) + "\n")
+        temporary_path = Path(temporary.name)
+    try:
+        temporary_path.replace(target)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    print(target)
+
+
+def build(browser, target):
+    manifest = json.loads((HERE / "manifest.json").read_text(encoding="utf-8"))
+    capture = (HERE / "capture.js").read_bytes()
+    if browser == "chromium":
+        manifest.pop("browser_specific_settings")
+        manifest["background"] = {"service_worker": "capture.js"}
+        manifest["key"] = public_key()
+        target.mkdir(parents=True)
+        (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        (target / "capture.js").write_bytes(capture)
+        print(f"{target} ({chromium_id()})")
+    else:
+        with ZipFile(target, "x", compression=ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
+            archive.writestr("capture.js", capture)
+        print(target)
+
+
+parser = argparse.ArgumentParser()
+actions = parser.add_subparsers(dest="command", required=True)
+host = actions.add_parser("host")
+host.add_argument("browser", choices=["firefox", *CHROMIUM_DIRECTORIES], default="firefox", nargs="?")
+host.add_argument("--profile", type=lambda value: Path(value).expanduser().resolve())
+bundle = actions.add_parser("build")
+bundle.add_argument("browser", choices=["firefox", "chromium"])
+bundle.add_argument("output", type=lambda value: Path(value).expanduser().resolve())
+options = parser.parse_args()
+try:
+    if options.command == "host":
+        install(options.browser, options.profile)
+    else:
+        build(options.browser, options.output)
+except (OSError, ValueError) as error:
+    parser.exit(1, f"{error}\n")

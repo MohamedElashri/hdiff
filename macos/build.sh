@@ -26,7 +26,7 @@ profile="${1:-release}"
 action="build"
 if [[ "$profile" == clean ]]; then
     /usr/bin/lockf -k "$rust_lock" /bin/rm -rf -- "$target_dir/debug" "$target_dir/release"
-    for cache in macos-rust macos-link macos-extensions swift-macos swift-module-cache swiftpm-cache; do
+    for cache in macos-rust macos-link macos-extensions swift-macos swift-module-cache swiftpm-cache shared-swift-tests; do
         rm -rf -- "${target_dir:?}/$cache"
     done
     exit
@@ -36,7 +36,7 @@ if [[ "$profile" == test ]]; then
     action="test"
 fi
 cargo_args=(--manifest-path "$app_dir/Cargo.toml" --locked --lib
-    --no-default-features --features macos-bridge --target-dir "$rust_dir")
+    --no-default-features --features bridge --target-dir "$rust_dir")
 case "$profile" in
     release) cargo_args+=(--release); swift_configuration=Release ;;
     debug) swift_configuration=Debug ;;
@@ -149,8 +149,8 @@ if [[ ! -e "$macos_dir/Package.resolved" && ! -d "$macos_dir/.swiftpm/configurat
             swift --version 2>&1 || exit
             xcrun --sdk macosx --show-sdk-path || exit
             xcrun --sdk macosx --show-sdk-build-version || exit
-            shasum -a 256 "$macos_dir/Package.swift" || exit
-            find "$macos_dir/Sources" -type f -print | LC_ALL=C sort | hash_files || exit
+            shasum -a 256 "$macos_dir/Package.swift" "$app_dir/shared-swift/Package.swift" "$app_dir/include/hdiff_core.h" || exit
+            find "$macos_dir/Sources" "$app_dir/shared-swift/Sources" -type f -print | LC_ALL=C sort | hash_files || exit
         } | digest_stream
     )"
 fi
