@@ -4,8 +4,6 @@ The Linux app uses SwiftCrossUI 0.11.0 with GTK 4.14 or newer. The shipping [mac
 
 The app uses the same Rust bridge as the Mac app. The [GTK adapter](Sources/HDiffSharedUI/Platform/PlatformViews.swift) supplies native file picking, selectable text with inline highlights, and scroll positioning.
 
-Run `make check test` for the build and headless checks. Use `make smoke-linux` for the X11 desktop suite. The contributor guide lists the tests, dependencies, and release verification steps. [Contributing to hdiff](../CONTRIBUTING.md)
-
 ## Run
 
 Use a Swift toolchain, stable Rust, and a C toolchain. The build was tested on Zorin OS 18.1 with Swift 6.4.3 and GTK 4.14.5. On Ubuntu 24.04 or Zorin OS 18.1, install the GTK headers and compiler tools if needed.
@@ -75,6 +73,16 @@ GTK selects the desktop backend. If GDK reports `Error flushing display: Broken 
 
 ```sh
 GDK_BACKEND=x11 target/debug/hdiff
+```
+
+## Desktop smoke tests
+
+Run `make smoke-linux` from the repository root to test a debug build under Xvfb. Run `./tests/linux-smoke.sh target/release/hdiff` to test an existing release build. The suite checks merge saves and failed writes, staged Git edit recovery, merge-parent selection, and HDR pixel inspection with disposable files and app state.
+
+Install the build prerequisites and optional image libraries above. On Ubuntu 24.04 or Zorin OS 18.1, add the smoke test tools.
+
+```sh
+sudo apt install python3 xvfb xauth openbox wmctrl xdotool dbus-daemon
 ```
 
 ## Edit text comparisons

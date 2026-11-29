@@ -59,7 +59,7 @@ Install `libheif1` and `libheif-plugin-libde265` for HEIC, and `libheif-plugin-a
 
 ## Develop
 
-The Rust engine serves both native frontends through a C interface. The root Makefile selects the frontend for the host OS. The contributor guide maps the source tree and gives the local release checks for both apps. [Contributing to hdiff](CONTRIBUTING.md)
+The root Makefile selects the frontend for the host OS. For source locations, compatibility rules, and verification commands, see [AGENTS.md](AGENTS.md).
 
 | Command | Action |
 | --- | --- |
