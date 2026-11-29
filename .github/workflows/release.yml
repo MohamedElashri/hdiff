@@ -141,5 +141,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && sha256sum --strict --check SHA256SUMS)
+          annotation=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
+            --jq 'select(.object.type == "tag") | .object.sha')
+          test -n "$annotation"
+          notes="$RUNNER_TEMP/hdiff-release-notes.md"
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$annotation" --jq .message > "$notes"
+          grep -q '[^[:space:]]' "$notes"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes --title "hdiff $GITHUB_REF_NAME" dist/*
+            --verify-tag --notes-file "$notes" --title "hdiff $GITHUB_REF_NAME" dist/*

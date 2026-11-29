@@ -84,7 +84,7 @@ make release
 
 Open `target/macos/hdiff.app` on macOS or run `target/release/hdiff` on Linux. Source layout and additional checks are documented in [AGENTS.md](AGENTS.md).
 
-[CI](.github/workflows/ci.yml) runs the debug checks and tests on pull requests and pushes to `main`. Run the release workflow manually to build and verify the packages without publishing. Pushing a `vMAJOR.MINOR.PATCH` tag publishes all packages and their SHA-256 checksums after verification passes. [Release workflow](.github/workflows/release.yml)
+[CI](.github/workflows/ci.yml) runs the debug checks and tests on pull requests and pushes to `main`. Run the release workflow manually to verify the packages. Pushing an annotated `vMAJOR.MINOR.PATCH` tag publishes the verified packages and SHA-256 checksums, using the tag message as release notes. [Release workflow](.github/workflows/release.yml) · [Changelog](CHANGELOG.md)
 
 ## Licence
 
