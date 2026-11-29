@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=hdiff
+Comment=Compare files, folders, and Git changes
+Exec=hdelta desktop-open %U
+Icon=dev.hdiff.shared-ui
+Terminal=false
+Categories=Utility;
+MimeType=text/plain;image/png;image/jpeg;image/heic;inode/directory;x-scheme-handler/hdiff;
+Actions=NewComparison;Clipboard;Companion;
+
+[Desktop Action NewComparison]
+Name=New Comparison
+Exec=hdelta --welcome
+
+[Desktop Action Clipboard]
+Name=Compare Clipboard Text
+Exec=hdelta --clipboard
+
+[Desktop Action Companion]
+Name=Start Tray Companion
+Exec=hdelta companion

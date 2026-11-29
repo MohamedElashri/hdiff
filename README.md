@@ -8,7 +8,7 @@ Compare text, images, and folders, inspect Git changes and file history, and res
 
 ## Install
 
-Run this as your regular user. The installer selects the package for your platform, downloads it from the latest GitHub release, and verifies its SHA-256 checksum before installing. Run the same command to update. [GitHub releases](https://github.com/MohamedElashri/hdiff/releases)
+Run this as your regular user. The installer downloads the latest release for your platform and verifies its SHA-256 checksum before installing. Linux uses the portable archive and installs entirely under `~/.local`, with a launcher in your application menu. Run the same command to update.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/MohamedElashri/hdiff/main/install.sh | sh
@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/MohamedElashri/hdiff/main/install.s
 | Platform | Requirements | Launch |
 | --- | --- | --- |
 | macOS | Apple Silicon, macOS 14 or newer | Open `~/Applications/hdiff.app` in Finder |
-| Linux | x86-64, GTK 4.14 or newer, Python 3, Wayland or X11. Packages are built on Ubuntu 24.04. | Open **hdiff** from the application menu or run `hdiff` |
+| Linux | x86-64, GTK 4.14 or newer, Python 3, Wayland or X11 | Open **hdiff** from the application menu or run `hdiff` |
 
 The installer places `hdelta` in `~/.local/bin` on both platforms. Linux also gets the `hdiff` command in that directory. If needed, add it to your shell’s `PATH`.
 
@@ -27,7 +27,21 @@ hdelta --help
 hdelta --diff before.txt after.txt
 ```
 
-The macOS archive is ad hoc signed. Linux runtime packages for HEIC, AVIF, and ICC color conversion are listed in the [Linux guide](linux/README.md#run).
+### Download a package
+
+Every package includes the app and the `hdelta` CLI. Download the format for your system from the latest release. [GitHub releases](https://github.com/MohamedElashri/hdiff/releases/latest)
+
+| Package | Install or run |
+| --- | --- |
+| macOS DMG | Open the disk image and drag **hdiff** to **Applications**. |
+| Linux AppImage | Run `chmod +x hdiff-linux-x86_64.AppImage`, then run `./hdiff-linux-x86_64.AppImage`. The AppImage also accepts `hdelta` arguments. |
+| Linux DEB | On Ubuntu 24.04 or compatible systems, run `sudo apt install ./hdiff-linux-x86_64.deb`. |
+| Linux RPM | On Fedora or compatible systems, run `sudo dnf install ./hdiff-linux-x86_64.rpm`. |
+| Linux portable tarball | Extract `hdiff-linux-x86_64.tar.gz` into a new directory and run `./hdiff` or `./hdelta` from there. |
+
+The macOS DMG and the ZIP used by the curl installer both contain an ad hoc-signed app. Linux binaries are built on Ubuntu 24.04. The AppImage and portable archive use your system’s GTK and Python, and the AppImage can run without FUSE using `--appimage-extract-and-run`. Optional Linux runtime packages for PDF preview, HEIC, AVIF, and ICC color conversion are listed in the Linux guide. [Linux runtime dependencies](linux/README.md#run)
+
+For manual downloads, place the package and its `.sha256` file in the same directory. For example, verify the DMG with `shasum -a 256 -c hdiff-macos-arm64.dmg.sha256` or the AppImage with `sha256sum -c hdiff-linux-x86_64.AppImage.sha256`. The release also includes `SHA256SUMS` with all package hashes.
 
 ## What you can do
 
@@ -62,7 +76,7 @@ make release
 
 Open `target/macos/hdiff.app` on macOS or run `target/release/hdiff` on Linux. Source layout and additional checks are documented in [AGENTS.md](AGENTS.md).
 
-[CI](.github/workflows/ci.yml) runs the debug checks and tests on pull requests and pushes to `main`. Pushing a `vMAJOR.MINOR.PATCH` tag triggers the [release workflow](.github/workflows/release.yml), which builds and tests both platforms before publishing their archives and checksums together.
+[CI](.github/workflows/ci.yml) runs the debug checks and tests on pull requests and pushes to `main`. Run the release workflow manually to build and verify the packages without publishing. Pushing a `vMAJOR.MINOR.PATCH` tag publishes all packages and their SHA-256 checksums after verification passes. [Release workflow](.github/workflows/release.yml)
 
 ## Licence
 

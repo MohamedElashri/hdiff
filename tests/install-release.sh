@@ -16,7 +16,9 @@ mkdir "$scratch/tools"
 cp "$assets/$asset.sha256" "$scratch/asset.sha256"
 export HDIFF_TEST_ASSET="$assets/$asset"
 export HDIFF_TEST_CHECKSUM="$scratch/asset.sha256"
-export HDIFF_INSTALL_PREFIX="$scratch/install path"
+export HOME="$scratch/user home"
+mkdir "$HOME"
+unset HDIFF_INSTALL_PREFIX
 export XDG_DATA_HOME="$scratch/data"
 cat > "$scratch/tools/curl" <<'MOCK'
 #!/bin/sh
@@ -42,6 +44,7 @@ chmod +x "$scratch/tools/curl" "$scratch/tools/gh"
 export PATH="$scratch/tools:$PATH"
 
 HDIFF_PRIVATE_RELEASE=0 sh "$root/install.sh"
+test -L "$HOME/.local/bin/hdelta"
 HDIFF_PRIVATE_RELEASE=1 sh "$root/install.sh"
 printf '%064d\n' 0 > "$HDIFF_TEST_CHECKSUM"
 if HDIFF_PRIVATE_RELEASE=0 sh "$root/install.sh" > "$scratch/bad-checksum.log" 2>&1; then
@@ -50,16 +53,18 @@ if HDIFF_PRIVATE_RELEASE=0 sh "$root/install.sh" > "$scratch/bad-checksum.log" 2
 fi
 grep -F 'Checksum mismatch.' "$scratch/bad-checksum.log"
 
-bin="$HDIFF_INSTALL_PREFIX/bin"
+bin="$HOME/.local/bin"
 "$bin/hdelta" --help > "$scratch/help"
 grep -E '^([[:space:]]*Usage: )?hdelta ' "$scratch/help" >/dev/null
 case "$(uname -s)" in
     Darwin)
         "$bin/hdelta" --version
-        app="$HDIFF_INSTALL_PREFIX/Applications/hdiff.app"
+        app="$HOME/Applications/hdiff.app"
         codesign --verify --deep --strict "$app"
         ;;
     Linux)
+        test "$(readlink "$bin/hdiff")" = "$HOME/.local/lib/hdiff/target/release/hdiff"
+        test "$(readlink "$bin/hdelta")" = "$HOME/.local/lib/hdiff/linux/hdelta"
         "$bin/hdiff" --check
         test -f "$XDG_DATA_HOME/applications/dev.hdiff.shared-ui.desktop"
         ;;
