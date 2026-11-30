@@ -337,6 +337,13 @@ struct HDiffSettingsView: View {
             }
             .formStyle(.grouped)
             .tabItem { Label("Integration", systemImage: "terminal") }
+            ScrollView {
+                AboutHDiff()
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity)
+            }
+            .tabItem { Label("About", systemImage: "info.circle") }
         }
         .frame(width: 525, height: 395)
         .onChange(of: workspace.textAppearance) { _, appearance in appearance.save() }

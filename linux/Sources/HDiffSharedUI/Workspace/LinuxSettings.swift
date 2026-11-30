@@ -95,7 +95,8 @@ extension EnvironmentValues {
 
 struct LinuxSettings: View {
     private enum Section: String, CaseIterable {
-        case general = "General", text = "Text", images = "Images", folders = "Folders", colors = "Colors", integration = "Integration"
+        case general = "General", text = "Text", images = "Images", folders = "Folders", colors = "Colors"
+        case integration = "Integration", about = "About"
     }
 
     @Binding var appearance: TextAppearance
@@ -111,6 +112,7 @@ struct LinuxSettings: View {
     @State private var section = Section.general
     let palette: ComparisonPalette
     let canRestore: Bool
+    let installation: LinuxInstallation
     let close: @MainActor @Sendable () -> Void
 
     @AppStorage("linuxKeepWelcomeWindow") private var keepWelcome = false
@@ -141,6 +143,7 @@ struct LinuxSettings: View {
                         case .folders: folderSettings
                         case .colors: colorSettings
                         case .integration: LinuxIntegrationPanel(palette: palette)
+                        case .about: LinuxAbout(installation: installation).frame(maxWidth: .infinity)
                         case .text: Color.clear
                         }
                     }.padding(16).frame(width: 620)

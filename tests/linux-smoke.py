@@ -256,6 +256,13 @@ def about(desktop):
         about_window = run("xdotool", "getactivewindow")
         assert about_window != desktop.window
         run("wmctrl", "-ic", hex(int(about_window)))
+        desktop.click("Settings")
+        desktop.click("About")
+        wait(lambda: desktop.widget("Check for Updates"), "About in Settings")
+        assert desktop.widget("Developed by Mohamed Elashri")
+        assert desktop.widget("Licence · GPL-3.0-only")
+        assert desktop.widget("GitHub Repository")
+        assert run("xdotool", "getactivewindow") == desktop.window
         desktop.close()
         assert process.wait(12) == 0
 

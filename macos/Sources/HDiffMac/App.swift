@@ -245,6 +245,8 @@ struct HDiffApp: App {
         .defaultSize(width: 760, height: 540)
         Window("About hdiff", id: "about") {
             AboutHDiff()
+                .padding(24)
+                .frame(width: 455)
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowResizability(.contentSize)

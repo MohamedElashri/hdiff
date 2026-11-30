@@ -36,6 +36,7 @@ struct Workspace: View {
     @State private var externalMergeTab: UUID?
     private let store: WorkspaceStore?
     private let windowID: UUID?
+    private let installation: LinuxInstallation
     @Environment(\.openWindow) private var openWindow
     @State private var restoredWindows = false
     private let clipboardAtLaunch: Bool
@@ -59,9 +60,11 @@ struct Workspace: View {
     @State private var liveWindow = WorkspaceStore.LiveWindow()
 
     init(launch: WorkspaceLaunch?, store: WorkspaceStore?, session: WorkspaceStore.Session?, startupNotice: String?,
-         incoming: [String], clipboardAtLaunch: Bool, startupURLs: [URL] = [], windowID: UUID? = nil) {
+         incoming: [String], clipboardAtLaunch: Bool, installation: LinuxInstallation,
+         startupURLs: [URL] = [], windowID: UUID? = nil) {
         self.store = store
         self.windowID = windowID
+        self.installation = installation
         self.clipboardAtLaunch = clipboardAtLaunch
         self.launch = launch
         launchSession = session
@@ -289,7 +292,8 @@ struct Workspace: View {
                     LinuxSettings(appearance: $textAppearance, defaults: $comparisonDefaults,
                                   images: $imageCanvasPreferences, colors: $comparisonColors,
                                   restoresWorkspace: $restoresWorkspace, useDesktopAppearance: $followDesktop, dark: $dark,
-                                  palette: palette, canRestore: store != nil, close: { showingTextSettings = false })
+                                  palette: palette, canRestore: store != nil, installation: installation,
+                                  close: { showingTextSettings = false })
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
