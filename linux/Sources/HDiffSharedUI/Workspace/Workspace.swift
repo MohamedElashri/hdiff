@@ -303,6 +303,10 @@ struct Workspace: View {
 
     private var workspaceToolbar: some View {
         HStack(spacing: 6) {
+            ChromeButton(title: "Home", icon: .home, palette: palette,
+                         enabled: !starting && closingTab == nil && !confirmingWindowClose) {
+                showWelcome(.home)
+            }
             if activeParent != nil {
                 ChromeButton(title: "Return to Parent Comparison", icon: .left, palette: palette) { returnToParent() }
             }
@@ -317,7 +321,7 @@ struct Workspace: View {
             }
             ControlPill(palette: palette) {
                 ChromeButton(title: "New Comparison", icon: .open, palette: palette, active: selection == nil) {
-                    showWelcome(.files)
+                    showWelcome(.new(.files))
                 }.inspect { widget in windowGuard.tabBarFocus = widget }
                 if store != nil {
                     Button { openWindow(id: "comparison") } label: {
@@ -378,19 +382,19 @@ struct Workspace: View {
         }
     }
 
-    private func showWelcome(_ mode: WelcomeScreen.Mode?) {
+    private func showWelcome(_ destination: WelcomeScreen.Navigation.Destination) {
         selection = nil
         showingTextSettings = false
         incoming = []
-        welcomeNavigation = .init(mode: mode)
+        welcomeNavigation = .init(destination: destination)
         checkpoint()
     }
 
     private func performMenu(_ command: WorkspaceMenu.Command) {
         guard !starting, closingTab == nil, !confirmingWindowClose else { return }
         switch command {
-        case let .new(mode): showWelcome(mode)
-        case .recent: showWelcome(nil)
+        case let .new(mode): showWelcome(.new(mode))
+        case .recent: showWelcome(.recent)
         case .detach: detachTab()
         case .mergeWindows: mergeWindows()
         case .about: openWindow(id: "about")
@@ -858,10 +862,7 @@ struct Workspace: View {
             returnToParent()
         case (GDK_KEY_0, control | shift):
             windowGuard.focusTabBar()
-            selection = nil
-            incoming = []
-            showingTextSettings = false
-            checkpoint()
+            showWelcome(.home)
         case (GDK_KEY_w, control):
             if let selection { requestClose(selection) } else { windowGuard.close() }
         case (GDK_KEY_comma, control):

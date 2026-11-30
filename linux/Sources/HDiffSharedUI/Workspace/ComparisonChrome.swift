@@ -161,7 +161,7 @@ struct SideBadge: View {
 }
 
 enum ChromeIcon: Sendable {
-    case blocks, fluid, unified, sidebar, shelf, file, open, swap, edit
+    case blocks, fluid, unified, sidebar, shelf, file, open, swap, edit, home
     case numbers, collapse, find, processing, check, export, appearance, syntax, settings, mergeBase, up, down, left, right, info
     case stacked, oneUp, split, difference, eyedropper
 
@@ -206,6 +206,10 @@ enum ChromeIcon: Sendable {
         case .open:
             return [[.init(1, 13), .init(1, 4), .init(5, 4), .init(7, 6), .init(14, 6), .init(14, 8)],
                     [.init(1, 13), .init(4, 8), .init(15, 8), .init(13, 13), .init(1, 13)]]
+        case .home:
+            return [[.init(1, 7), .init(8, 1), .init(15, 7)],
+                    [.init(3, 6), .init(3, 15), .init(13, 15), .init(13, 6)],
+                    [.init(6, 15), .init(6, 10), .init(10, 10), .init(10, 15)]]
         case .swap:
             return [horizontal(5, 2, 14), [.init(11, 2), .init(14, 5), .init(11, 8)],
                     horizontal(11, 2, 14), [.init(5, 8), .init(2, 11), .init(5, 14)]]

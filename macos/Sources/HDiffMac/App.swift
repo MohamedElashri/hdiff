@@ -225,7 +225,7 @@ struct HDiffApp: App {
                 Button("Merge All Comparison Windows") { windows.mergeAll(into: workspace) }
                     .disabled(windows.all.filter { $0.nativeWindow?.isVisible == true }.count < 2)
                 Divider()
-                Button("Welcome to hdiff") { openWindow(id: "welcome") }
+                Button("Home") { windows.showHome(using: openWindow) }
                     .keyboardShortcut("0", modifiers: [.command, .shift])
             }
         }
@@ -239,7 +239,7 @@ struct HDiffApp: App {
         .windowToolbarStyle(.unified)
         .commandsRemoved()
         Window("Welcome to hdiff", id: "welcome") {
-            WelcomeView(workspace: windows.primary, standalone: true)
+            WelcomeView(workspace: windows.primary, standalone: true, homeRequest: windows.homeRequest)
                 .preferredColorScheme(appearance.colorScheme)
         }
         .defaultSize(width: 760, height: 540)

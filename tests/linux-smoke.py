@@ -260,6 +260,22 @@ def about(desktop):
         assert process.wait(12) == 0
 
 
+def home_navigation(desktop):
+    with desktop.launch("--text", "before\n", "after\n") as process:
+        wait(lambda: desktop.widget("Copy A to B"), "the original comparison")
+        desktop.click("Home")
+        wait(lambda: desktop.widget("Open Example"), "Getting Started")
+        assert desktop.widget("Articles") is None
+        desktop.click("Favorites")
+        wait(lambda: desktop.widget("Mark a recent comparison as a favorite to keep it here."), "Favorites")
+        desktop.click("Home")
+        wait(lambda: desktop.widget("Open Example"), "Getting Started from Favorites")
+        desktop.key("ctrl+Page_Down")
+        wait(lambda: desktop.widget("Copy A to B"), "the preserved comparison tab")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
@@ -271,7 +287,7 @@ def main():
     try:
         wait(lambda: subprocess.run(["wmctrl", "-m"], capture_output=True).returncode == 0,
              "the Openbox window manager")
-        for test in (merge, merge_write_failure, recovery, git_parent, hdr_pixels, about):
+        for test in (merge, merge_write_failure, recovery, git_parent, hdr_pixels, about, home_navigation):
             with TemporaryDirectory(dir=args.scratch, prefix=test.__name__ + "-") as directory:
                 test(Desktop(args.app.resolve(), Path(directory), args.scratch / "probe.so"))
                 print(f"PASS {test.__name__}", flush=True)

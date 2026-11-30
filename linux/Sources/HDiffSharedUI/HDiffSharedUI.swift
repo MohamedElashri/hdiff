@@ -224,7 +224,7 @@ struct HDiffSharedUI: App {
                 Button("Next Tab") { WorkspaceMenu.send(GDK_KEY_Page_Down) }
                 Button("Move Tab to New Window") { WorkspaceMenu.send(.detach) }
                 Button("Merge All Comparison Windows") { WorkspaceMenu.send(.mergeWindows) }
-                Button("Welcome to hdiff") { WorkspaceMenu.send(GDK_KEY_0, WindowKey.control | WindowKey.shift) }
+                Button("Home") { WorkspaceMenu.send(GDK_KEY_0, WindowKey.control | WindowKey.shift) }
             }
             CommandMenu("Help") {
                 Button("About hdiff") { WorkspaceMenu.send(.about) }

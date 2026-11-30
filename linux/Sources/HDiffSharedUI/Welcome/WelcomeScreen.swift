@@ -4,7 +4,7 @@ import SwiftCrossUI
 struct WelcomeScreen: View {
     private enum Section: String, CaseIterable {
         case start = "Getting Started", recent = "Recents", favorites = "Favorites", repositories = "Repositories"
-        case integration = "Integration", articles = "Articles", whatsNew = "What’s New"
+        case integration = "Integration", whatsNew = "What’s New"
     }
 
     enum Mode: String, CaseIterable, Sendable {
@@ -12,8 +12,12 @@ struct WelcomeScreen: View {
     }
 
     struct Navigation: Equatable {
+        enum Destination: Equatable {
+            case home, recent, new(Mode)
+        }
+
         let id = UUID()
-        let mode: Mode?
+        let destination: Destination
     }
 
     let palette: ComparisonPalette
@@ -47,7 +51,6 @@ struct WelcomeScreen: View {
                 case .repositories: repositoryList
                 case .integration:
                     ScrollView(.vertical) { LinuxIntegrationPanel(palette: palette).padding(16) }
-                case .articles: articles
                 case .whatsNew: whatsNew
                 }
             }
@@ -66,10 +69,13 @@ struct WelcomeScreen: View {
         .onChange(of: navigation) {
             guard let navigation else { return }
             tour = nil
-            if let mode = navigation.mode {
+            switch navigation.destination {
+            case .home: section = .start
+            case .recent: section = .recent
+            case .new(let mode):
                 section = .start
                 select(mode)
-            } else { section = .recent }
+            }
         }
         .onChange(of: clipboardRequest) {
             section = .start
@@ -239,26 +245,6 @@ struct WelcomeScreen: View {
                 .padding(.horizontal, 16)
             Button("Open the Release Notes Example") { openSample(.text) }.padding(.horizontal, 16)
             Spacer()
-        }
-    }
-
-    private var articles: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            WorkspaceHeading(title: "Articles", detail: "Comparison workflows", palette: palette) {}
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(WelcomeSample.allCases, id: \.self) { sample in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(sample.rawValue).font(.system(size: 14, weight: .semibold))
-                                Text(sample.description).font(.system(size: 12)).foregroundColor(palette.muted)
-                            }
-                            Spacer()
-                            Button("Open Guide") { section = .start; tour = sample }
-                        }.padding(8).background(palette.card)
-                    }
-                }.padding(12)
-            }
         }
     }
 
