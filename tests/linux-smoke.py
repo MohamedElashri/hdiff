@@ -262,7 +262,7 @@ def about(desktop):
 
 def home_navigation(desktop):
     with desktop.launch("--text", "before\n", "after\n") as process:
-        wait(lambda: desktop.widget("Copy A to B"), "the original comparison")
+        wait(lambda: desktop.widget("Change 1 of 1"), "the original comparison")
         desktop.click("Home")
         wait(lambda: desktop.widget("Open Example"), "Getting Started")
         assert desktop.widget("Articles") is None
@@ -270,8 +270,8 @@ def home_navigation(desktop):
         wait(lambda: desktop.widget("Mark a recent comparison as a favorite to keep it here."), "Favorites")
         desktop.click("Home")
         wait(lambda: desktop.widget("Open Example"), "Getting Started from Favorites")
-        desktop.key("ctrl+Page_Down")
-        wait(lambda: desktop.widget("Copy A to B"), "the preserved comparison tab")
+        desktop.click("Text A | Text B")
+        wait(lambda: desktop.widget("Change 1 of 1"), "the preserved comparison tab")
         desktop.close()
         assert process.wait(12) == 0
 
