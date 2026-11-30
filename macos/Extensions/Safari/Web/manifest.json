@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "hdiff Capture",
   "description": "Send page source, elements, and JavaScript results to hdiff.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "permissions": ["activeTab", "scripting", "nativeMessaging", "contextMenus"],
   "background": {"service_worker": "background.js"},
   "action": {"default_popup": "panel.html"},

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.2
+
+- Open large folder and Git comparisons faster on Linux, with more responsive tree expansion, filtering, and workspace navigation.
+- Improve Linux responsiveness when scrolling text, opening Files Info, and navigating image and merge comparisons.
+- Redesign About on Linux and macOS. Keep update controls visible in short windows and offer a restart after supported updates install.
+- Remove What’s New from the Welcome screen on both platforms.
+
 ## v0.1.1
 
 - Added a Home action on macOS and Linux that returns to Getting Started and keeps open comparison tabs available.
