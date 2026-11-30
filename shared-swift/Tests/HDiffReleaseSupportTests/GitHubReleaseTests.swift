@@ -6,7 +6,7 @@ final class GitHubReleaseTests: XCTestCase {
     private let checksum = String(repeating: "a", count: 64)
 
     private func release(tag: String = "v0.10.0", prerelease: Bool = false,
-                         host: String = "github.com", digest: String? = nil) -> Data {
+                         host: String = "github.com", digest: String? = nil, format: ReleaseFormat = .deb) -> Data {
         let repository = "https://\(host)/MohamedElashri/hdiff"
         return Data("""
         {
@@ -15,8 +15,8 @@ final class GitHubReleaseTests: XCTestCase {
           "draft": false,
           "prerelease": \(prerelease),
           "assets": [{
-            "name": "hdiff-linux-x86_64.deb",
-            "browser_download_url": "\(repository)/releases/download/\(tag)/hdiff-linux-x86_64.deb",
+            "name": "\(format.rawValue)",
+            "browser_download_url": "\(repository)/releases/download/\(tag)/\(format.rawValue)",
             "digest": "sha256:\(digest ?? checksum)"
           }]
         }
@@ -54,5 +54,20 @@ final class GitHubReleaseTests: XCTestCase {
         let file = directory.appendingPathComponent("sample file")
         try Data("abc".utf8).write(to: file)
         XCTAssertEqual(try ReleaseDownload.sha256(file), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
+    func testMacUpdateArchiveUsesTheReleaseChecksum() throws {
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        guard case .available(let update) = try GitHubRelease.check(release(digest: digest, format: .macOSZip), newerThan: nil) else {
+            return XCTFail("Expected an update")
+        }
+        let asset = try update.asset(for: .macOSZip)
+        XCTAssertEqual(asset.checksum, digest)
+        #if os(macOS)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("changed".utf8).write(to: file)
+        XCTAssertThrowsError(try asset.verify(file))
+        #endif
     }
 }

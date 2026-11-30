@@ -61,6 +61,7 @@ typedef struct {
     int32_t source;
     int32_t change;
     uint32_t ribbon;
+    uint32_t selected_background;
 } HDiffTextLine;
 
 typedef struct {
@@ -72,7 +73,7 @@ typedef struct {
 
 void *hdiff_text_new(int lanes);
 void hdiff_text_restyle_row(void *widget, int lane, int row, unsigned int background, unsigned int flags);
-void hdiff_text_finish_restyle(void *widget, int lane);
+void hdiff_text_select_change(void *widget, int change);
 void hdiff_text_set_pane(void *widget, int lane, const char *text,
                         const HDiffTextLine *lines, int count, const HDiffTextSpan *spans, int span_count);
 void hdiff_text_set_draft(void *widget, int lane, int editing, const char *text);
@@ -87,6 +88,7 @@ void hdiff_text_align_blocks(void *widget, int enabled);
 int hdiff_text_top_anchor(void *widget);
 void hdiff_text_on_layout(void *widget, void (*layout)(const int *, int, int, void *), void *data, void (*destroy)(void *));
 void hdiff_window_set_theme(void *window, int dark);
+void hdiff_window_set_menubar_hidden(void *window, int hidden);
 void hdiff_text_on_anchor(void *widget, int (*select)(int, int, int, void *), void *data, void (*destroy)(void *));
 void hdiff_text_on_edit(void *widget, void (*edit)(int, int, int, int, int, void *), void *data, void (*destroy)(void *));
 void hdiff_text_editor_enabled(void *widget, int enabled);

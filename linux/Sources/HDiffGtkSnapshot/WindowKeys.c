@@ -41,6 +41,25 @@ void hdiff_window_on_key(void *window, HDiffKeyHandler handle, void *data, GDest
     gtk_widget_add_controller(GTK_WIDGET(window), controller);
 }
 
+static void hide_menubar(GtkApplicationWindow *window, GParamSpec *property, gpointer data) {
+    (void)property;
+    (void)data;
+    if (g_object_get_data(G_OBJECT(window), "hdiff-hide-menubar") && gtk_application_window_get_show_menubar(window))
+        gtk_application_window_set_show_menubar(window, FALSE);
+}
+
+void hdiff_window_set_menubar_hidden(void *window, int hidden) {
+    GObject *object = G_OBJECT(window);
+    if (!!hidden == !!g_object_get_data(object, "hdiff-hide-menubar")) return;
+    if (hidden && !g_object_get_data(object, "hdiff-watch-menubar")) {
+        /* SwiftCrossUI may refresh the application menu when the active window changes. */
+        g_signal_connect(object, "notify::show-menubar", G_CALLBACK(hide_menubar), NULL);
+        g_object_set_data(object, "hdiff-watch-menubar", GINT_TO_POINTER(1));
+    }
+    g_object_set_data(object, "hdiff-hide-menubar", GINT_TO_POINTER(!!hidden));
+    GtkApplication *app = gtk_window_get_application(GTK_WINDOW(window));
+    gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(window), !hidden && app && gtk_application_get_menubar(app));
+}
 
 void hdiff_window_set_theme(void *window, int dark) {
     GtkWidget *widget = GTK_WIDGET(window);

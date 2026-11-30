@@ -3,7 +3,15 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 app=${1:-"$root/target/debug/hdiff"}
 scratch=$(mktemp -d)
-trap 'rm -rf -- "$scratch"' EXIT
+cleanup() {
+    if rm -rf -- "$scratch" 2>/dev/null; then
+        return
+    fi
+    # The document portal can still be releasing its mount after the private bus exits.
+    sleep 1
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
 export GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none G_DEBUG=fatal-criticals
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export XDG_RUNTIME_DIR="$scratch/runtime"

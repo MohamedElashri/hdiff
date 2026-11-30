@@ -8,17 +8,16 @@ struct GitScreen: View {
     @State private var appliedRevision: RevisionRequest
     @AppStorage("linuxGitLiveUpdates") private var liveUpdates = true
     @Environment(\.workspaceTabOptions) private var tabOptions
-    @State private var restoredSelection = false
+    @State private var firstAppearance = FirstAppearance()
     @State private var filter = ""
     @State private var filterKind: ChangeFilter? = .all
     @State private var collapsed: Set<String> = []
+    @State private var outlineCache = WorkspaceOutlineCache<OutlineRequest, [FileEntry]>()
     @State private var showingFileList = true
     @State private var showingTreeControls = false
     @State private var fileListWidth = 210.0
     @State private var historyWidth = 230.0
-    @State private var selected: GitRow?
-    @State private var preview: WorkspaceContent?
-    @State private var previewRequest: UUID?
+    @State private var fileReview = FileReview()
     @State private var refreshRequest: UUID?
     @State private var updatingIndex = false
     @State private var browsing = false
@@ -38,6 +37,20 @@ struct GitScreen: View {
     let reviewActions: InlineReviewActions
     let open: @MainActor @Sendable (WorkspaceContent) -> Void
     let onRefresh: @MainActor @Sendable (String, String, String) -> Void
+
+    private final class FirstAppearance: ObservableObject {
+        var restoredSelection = false
+    }
+
+    private struct FileReview {
+        var selected: GitRow?
+        var preview: WorkspaceContent?
+        var request: UUID?
+    }
+
+    private var selected: GitRow? { fileReview.selected }
+    private var preview: WorkspaceContent? { fileReview.preview }
+    private var previewRequest: UUID? { fileReview.request }
 
     private enum ChangeFilter: String, CaseIterable, CustomStringConvertible {
         case all = "All Changes", modified = "Modified", added = "Added", removed = "Removed"
@@ -108,8 +121,8 @@ struct GitScreen: View {
             refresh(root: snapshot.reference.root, keepSelection: selected?.id)
         }
         .onAppear {
-            guard !restoredSelection else { return }
-            restoredSelection = true
+            guard !firstAppearance.restoredSelection else { return }
+            firstAppearance.restoredSelection = true
             guard let path = tabOptions?.wrappedValue.inlineText?.key ?? tabOptions?.wrappedValue.inlineImage?.key
                     ?? tabOptions?.wrappedValue.gitFile else {
                 if let first = snapshot.rows.first { select(first) }
@@ -125,9 +138,8 @@ struct GitScreen: View {
             select(row)
             if tabOptions?.wrappedValue.gitHistory == true { loadHistory() }
         }
-        .onChange(of: selected?.id) { tabOptions?.wrappedValue.gitFile = selected?.id }
         .onChange(of: showingHistory) { tabOptions?.wrappedValue.gitHistory = showingHistory }
-        .task(id: watchRequest) {
+        .taskWhilePageVisible(id: watchRequest) {
             guard let request = watchRequest else { return }
             await watch(request)
         }
@@ -196,7 +208,7 @@ struct GitScreen: View {
                 Button("Compare") { refresh(root: snapshot.reference.root) }.disabled(comparisonLocked)
                 Spacer(minLength: 4)
                 Picker(of: ChangeFilter.allCases, selection: $filterKind).frame(width: 119)
-                TextField("Filter file names", text: $filter).frame(width: 175)
+                WorkspaceNameFilter(filter: $filter).frame(width: 175)
                 Button(liveUpdates ? "Live On" : "Live Off") { liveUpdates.toggle() }.help("Live Working Copy Updates")
             }
             .padding(8)
@@ -268,63 +280,53 @@ struct GitScreen: View {
         return nil
     }
 
-    private var visible: [GitRow] {
-        snapshot.rows.filter {
-            (filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter)) && (filterKind ?? .all).includes($0)
-        }
+    private struct OutlineRequest: Equatable {
+        let revision: UUID
+        let filter: String
+        let kind: ChangeFilter
+        let collapsed: Set<String>
     }
 
     private var fileEntries: [FileEntry] {
         let allowsCollapse = filter.isEmpty && (filterKind ?? .all) == .all
-        var directories: Set<String> = []
-        var entries: [FileEntry] = []
-        for row in visible.sorted(by: {
-            $0.id.split(separator: "/").lexicographicallyPrecedes($1.id.split(separator: "/"))
-        }) {
-            let segments = row.id.split(separator: "/")
-            var path = ""
-            var hidden = false
-            for (depth, component) in segments.dropLast().enumerated() {
-                path += path.isEmpty ? String(component) : "/\(component)"
-                if directories.insert(path).inserted { entries.append(FileEntry(path: path, depth: depth, row: nil)) }
-                if allowsCollapse && collapsed.contains(path) { hidden = true; break }
+        let request = OutlineRequest(revision: snapshot.outline.revision, filter: filter, kind: filterKind ?? .all,
+                                     collapsed: allowsCollapse ? collapsed : [])
+        return outlineCache.value(for: request) {
+            var directories: Set<String> = []
+            var entries: [FileEntry] = []
+            for entry in snapshot.outline.entries {
+                let row = entry.row
+                guard request.kind.includes(row),
+                      request.filter.isEmpty || row.title.localizedCaseInsensitiveContains(request.filter) else { continue }
+                var hidden = false
+                for (depth, path) in entry.parents.enumerated() {
+                    if directories.insert(path).inserted { entries.append(FileEntry(path: path, depth: depth, row: nil)) }
+                    if request.collapsed.contains(path) { hidden = true; break }
+                }
+                if !hidden { entries.append(FileEntry(path: row.id, depth: entry.parents.count, row: row)) }
             }
-            if !hidden { entries.append(FileEntry(path: row.id, depth: max(0, segments.count - 1), row: row)) }
+            return entries
         }
-        return entries
     }
 
     private var allDirectories: Set<String> {
-        Set(snapshot.rows.flatMap { row in
-            let components = row.id.split(separator: "/")
-            return (1..<max(1, components.count)).map { components.prefix($0).joined(separator: "/") }
-        })
+        Set(snapshot.outline.entries.flatMap(\.parents))
     }
 
     private func fileRow(_ entry: FileEntry, width: Double) -> some View {
-        Button {
+        let title = entry.row.map { $0.a != nil && $0.b != nil && $0.a != $0.b ? $0.title : pathName(entry.path) }
+            ?? pathName(entry.path)
+        let symbol = entry.row == nil ? (collapsed.contains(entry.path) ? "▸" : "▾") : "●"
+        let highlight: NativeTreeRow.Highlight = entry.row?.id == selected?.id && selected != nil ? .selected : .none
+        let cell = NativeTreeRow.Cell(x: 0, width: max(0, width - 12), title: title,
+                                      symbol: symbol, symbolColor: entry.row.map { palette.accentRGB(for: $0.kind) },
+                                      indent: entry.depth * 12 + 8, highlight: highlight,
+                                      enabled: entry.row != nil || (filter.isEmpty && (filterKind ?? .all) == .all),
+                                      tooltip: entry.row?.title ?? entry.path, select: {
             if let row = entry.row { select(row) }
             else if !collapsed.insert(entry.path).inserted { collapsed.remove(entry.path) }
-        } label: {
-            HStack(spacing: 7) {
-                if let row = entry.row {
-                    Circle().fill(palette.accent(for: row.kind)).frame(width: 6, height: 6)
-                } else {
-                    (collapsed.contains(entry.path) ? ChromeIcon.right : ChromeIcon.down).outline(palette.muted)
-                }
-                Text(entry.row.map { $0.a != nil && $0.b != nil && $0.a != $0.b ? $0.title : pathName(entry.path) }
-                     ?? pathName(entry.path)).lineLimit(1).font(.system(size: 12))
-                Spacer(minLength: 2)
-            }
-            .padding(.leading, entry.depth * 12 + 8)
-            .padding(.trailing, 8)
-            .frame(width: max(0, width - 12), height: 28)
-            .background(entry.row?.id == selected?.id && selected != nil ? palette.selectedList : palette.canvas)
-        }
-        .buttonStyle(.plain)
-        .disabled(entry.row == nil && (!filter.isEmpty || (filterKind ?? .all) != .all))
-        .help(entry.row?.title ?? entry.path)
-        .contextActions(rowActions(entry))
+        }, actions: { rowActions(entry) })
+        return NativeTreeRow(width: cell.width, height: 28, palette: palette, cells: [cell])
     }
 
     private func rowActions(_ entry: FileEntry) -> [ContextAction] {
@@ -387,11 +389,15 @@ struct GitScreen: View {
     }
 
     private func clearSelection() {
-        tabOptions?.wrappedValue.inlineText = nil
-        tabOptions?.wrappedValue.inlineImage = nil
-        selected = nil
-        preview = nil
-        previewRequest = nil
+        if let tabOptions {
+            var options = tabOptions.wrappedValue
+            options.inlineText = nil
+            options.inlineImage = nil
+            options.gitFile = nil
+            options.gitHistory = false
+            tabOptions.wrappedValue = options
+        }
+        fileReview = FileReview()
         showingHistory = false
         firstCommit = nil
         historyRequest = nil
@@ -428,23 +434,28 @@ struct GitScreen: View {
             if selected.id != row.id { notice = "Save or reset the staged choices before selecting another file." }
             return
         }
-        if tabOptions?.wrappedValue.inlineText?.key != row.id { tabOptions?.wrappedValue.inlineText = nil }
-        if tabOptions?.wrappedValue.inlineImage?.key != row.id { tabOptions?.wrappedValue.inlineImage = nil }
-        selected = row
-        preview = nil
+        if let tabOptions {
+            var options = tabOptions.wrappedValue
+            if options.inlineText?.key != row.id { options.inlineText = nil }
+            if options.inlineImage?.key != row.id { options.inlineImage = nil }
+            options.gitFile = row.id
+            tabOptions.wrappedValue = options
+        }
         let pair = ComparisonPair.git(snapshot.reference, row)
         let request = UUID()
-        previewRequest = request
+        fileReview = FileReview(selected: row, request: request)
         Task {
-            defer { if previewRequest == request { previewRequest = nil } }
             do {
                 let content = try await Task.detached(priority: .userInitiated) { try WorkspaceContent.compare(pair) }.value
                 if previewRequest == request {
                     if case .image = content {} else { tabOptions?.wrappedValue.inlineImage = nil }
-                    preview = content
+                    fileReview = FileReview(selected: row, preview: content)
                 }
             } catch {
-                if previewRequest == request { notice = error.localizedDescription }
+                if previewRequest == request {
+                    fileReview = FileReview(selected: row)
+                    notice = error.localizedDescription
+                }
             }
         }
         if showingHistory && refreshHistory { loadHistory() }

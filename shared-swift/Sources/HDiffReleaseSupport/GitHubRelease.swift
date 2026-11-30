@@ -9,6 +9,7 @@ public enum HdiffProject {
 
 public enum ReleaseFormat: String, Sendable {
     case dmg = "hdiff-macos-arm64.dmg"
+    case macOSZip = "hdiff-macos-arm64.zip"
     case appImage = "hdiff-linux-x86_64.AppImage"
     case deb = "hdiff-linux-x86_64.deb"
     case rpm = "hdiff-linux-x86_64.rpm"
@@ -109,6 +110,10 @@ public struct ReleaseDownload: Sendable {
         self.checksum = checksum
     }
 
+    public func verify(_ file: URL) throws {
+        guard try Self.sha256(file) == checksum else { throw ReleaseError.checksumMismatch }
+    }
+
     public func save(in downloads: URL) async throws -> URL {
         let files = FileManager.default
         let directory = downloads.appendingPathComponent("hdiff \(version)", isDirectory: true)
@@ -138,7 +143,7 @@ public struct ReleaseDownload: Sendable {
         guard response.statusCode == 200, response.url?.scheme == "https",
               let host = response.url?.host, ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
                 .contains(host) else { throw ReleaseError.downloadFailed }
-        guard try Self.sha256(temporary) == checksum else { throw ReleaseError.checksumMismatch }
+        try verify(temporary)
         try Task.checkCancellation()
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         try files.moveItem(at: temporary, to: destination)

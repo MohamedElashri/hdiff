@@ -24,17 +24,17 @@ struct ContinuousLine: Equatable {
     var source = -1
     var change = -1
     var ribbon: UInt32 = 0
-    var selected = false
+    var selectedBackground: UInt32? = nil
 
     func sameLayout(as other: Self) -> Bool {
         text == other.text && anchor == other.anchor && number == other.number && gutter == other.gutter &&
-            spans == other.spans && (flags & 63) == (other.flags & 63) && source == other.source &&
-            change == other.change && ribbon == other.ribbon
+            spans == other.spans && flags == other.flags && source == other.source &&
+            change == other.change && ribbon == other.ribbon && selectedBackground == other.selectedBackground
     }
 
     var flags: UInt32 {
         (markers ? 1 : 0) | (markers && endsLine ? 2 : 0) | (synthetic ? 4 : 0) | (endsLine ? 8 : 0) |
-            (originalEnding == "\r\n" ? 16 : 0) | (originalEnding == "\r" ? 32 : 0) | (selected ? 64 : 0)
+            (originalEnding == "\r\n" ? 16 : 0) | (originalEnding == "\r" ? 32 : 0)
     }
 }
 
@@ -46,6 +46,7 @@ struct ContinuousTextContent: Equatable {
     }
     var draft: Draft? = nil
     var ribbons = false
+    var selectedChange: Int? = nil
     var labels: [String] = []
     let lanes: [[ContinuousLine]]
     let appearance: TextAppearance
@@ -298,12 +299,14 @@ private struct ContinuousTextWidget: GtkWidgetRepresentable {
                         let line = rows[row]
                         hdiff_text_restyle_row(handle, Int32(index), Int32(row), line.background, line.flags)
                     }
-                    hdiff_text_finish_restyle(handle, Int32(index))
                 } else {
                     updateLane(rows, lane: index, draft: draft?.text, widget: handle)
                     if draft == nil || oldDraft == nil { rebuilt = true }
                 }
             }
+        }
+        if old?.selectedChange != content.selectedChange {
+            hdiff_text_select_change(handle, Int32(clamping: content.selectedChange ?? -1))
         }
         if rebuilt || old?.jump != content.jump {
             hdiff_text_reveal(handle, anchor)
@@ -320,7 +323,8 @@ private struct ContinuousTextWidget: GtkWidgetRepresentable {
         for row in rows {
             lines.append(HDiffTextLine(anchor: Int32(clamping: row.anchor), number: Int32(clamping: row.number),
                                        background: row.background, gutter: row.gutter, flags: row.flags,
-                                       source: Int32(row.source), change: Int32(clamping: row.change), ribbon: row.ribbon))
+                                       source: Int32(row.source), change: Int32(clamping: row.change), ribbon: row.ribbon,
+                                       selected_background: row.selectedBackground ?? row.background))
             if !row.spans.isEmpty {
                 let bytes = Array(row.text.utf8)
                 for span in row.spans where span.range.start >= 0 && span.range.end <= bytes.count

@@ -57,6 +57,14 @@ struct LinuxInstallation: Sendable {
         method = lines.dropFirst().first.flatMap { Method(rawValue: String($0)) } ?? .source
     }
 
+    func updatedExecutable(version: String) -> URL? {
+        let installed = Self(directory: directory)
+        let executable = directory.appendingPathComponent("hdiff")
+        guard version != self.version, installed.version == version, installed.method == method,
+              FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
+        return executable
+    }
+
     func install(_ package: URL, checksum: String) throws {
         let root = directory.deletingLastPathComponent().deletingLastPathComponent()
         let script = root.appendingPathComponent("install.sh")

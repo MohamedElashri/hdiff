@@ -112,7 +112,8 @@ struct LinuxSettings: View {
     @State private var section = Section.general
     let palette: ComparisonPalette
     let canRestore: Bool
-    let installation: LinuxInstallation
+    let updates: LinuxUpdates
+    @Binding var showingAbout: Bool
     let close: @MainActor @Sendable () -> Void
 
     @AppStorage("linuxKeepWelcomeWindow") private var keepWelcome = false
@@ -134,6 +135,8 @@ struct LinuxSettings: View {
             palette.rule.frame(height: 1)
             if section == .text {
                 TextAppearanceSettings(appearance: $appearance, defaults: $defaults, palette: palette)
+            } else if section == .about {
+                LinuxAbout(updates: updates, palette: palette)
             } else {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -143,13 +146,17 @@ struct LinuxSettings: View {
                         case .folders: folderSettings
                         case .colors: colorSettings
                         case .integration: LinuxIntegrationPanel(palette: palette)
-                        case .about: LinuxAbout(installation: installation).frame(maxWidth: .infinity)
-                        case .text: Color.clear
+                        case .text, .about: Color.clear
                         }
                     }.padding(16).frame(width: 620)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }.background(palette.canvas)
+        }
+        .onChange(of: section) {
+            let about = section == .about
+            if showingAbout != about { showingAbout = about }
+        }
+        .background(palette.canvas)
     }
 
     private var general: some View {

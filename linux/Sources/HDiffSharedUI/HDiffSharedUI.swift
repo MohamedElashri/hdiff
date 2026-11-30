@@ -1,6 +1,7 @@
 import Foundation
 import CGtk
 import GtkBackend
+import HDiffGtkSnapshot
 import SwiftCrossUI
 
 struct WorkspaceLaunch: Sendable {
@@ -17,7 +18,7 @@ struct HDiffSharedUI: App {
     private let incoming: [String]
     private let clipboardAtLaunch: Bool
     private let startupURLs: [URL]
-    private let installation: LinuxInstallation
+    private let updates: LinuxUpdates
     let backend: GtkBackend
 
     init() {
@@ -48,7 +49,6 @@ struct HDiffSharedUI: App {
             print("hdiff \(installed.version ?? "development") (\(installed.method.label))")
             exit(0)
         }
-        installation = installed
         let checkOnly = arguments.first == "--check"
         if checkOnly { arguments.removeFirst() }
         let isolated = arguments.first == "--no-recovery"
@@ -95,6 +95,7 @@ struct HDiffSharedUI: App {
         startupNotice = notice
         incoming = arguments.first == "--open" && request == nil
             ? arguments.dropFirst().map { URL(fileURLWithPath: $0).path } : []
+        updates = LinuxUpdates(installation: installed)
         let identifier = (arguments.isEmpty || !startupURLs.isEmpty) && !isolated
             ? "dev.hdiff.shared-ui" : "dev.hdiff.shared-ui.p\(ProcessInfo.processInfo.processIdentifier)"
         backend = GtkBackend(appIdentifier: identifier)
@@ -167,7 +168,7 @@ struct HDiffSharedUI: App {
     var body: some Scene {
         WindowGroup("hdiff") {
             Workspace(launch: launch, store: store, session: session, startupNotice: startupNotice, incoming: incoming,
-                      clipboardAtLaunch: clipboardAtLaunch, installation: installation, startupURLs: startupURLs)
+                      clipboardAtLaunch: clipboardAtLaunch, updates: updates, startupURLs: startupURLs)
         }
         .defaultSize(width: 1180, height: 730)
         .commands {
@@ -231,25 +232,29 @@ struct HDiffSharedUI: App {
             }
         }
         WindowGroup("hdiff", id: "comparison") {
-            AdditionalWorkspace(store: store, installation: installation)
+            AdditionalWorkspace(store: store, updates: updates)
         }
         .defaultSize(width: 1180, height: 730)
         .defaultLaunchBehavior(.suppressed)
-        Window("About hdiff", id: "about") { LinuxAbout(installation: installation) }
-            .defaultSize(width: 470, height: 360)
+        Window("About hdiff", id: "about") {
+            LinuxAbout(updates: updates)
+                .frame(minWidth: 350, minHeight: 245)
+                .inspectWindow { hdiff_window_set_menubar_hidden($0.widgetPointer, 1) }
+        }
+        .defaultSize(width: 490, height: 370)
     }
 }
 
 private struct AdditionalWorkspace: View {
     let store: WorkspaceStore?
-    let installation: LinuxInstallation
+    let updates: LinuxUpdates
     @State private var window: WorkspaceStore.SavedWindow?
 
     var body: some View {
         Group {
             if let window {
                 Workspace(launch: nil, store: store, session: window.session, startupNotice: nil,
-                          incoming: [], clipboardAtLaunch: false, installation: installation, windowID: window.id)
+                          incoming: [], clipboardAtLaunch: false, updates: updates, windowID: window.id)
             } else {
                 Color.clear
             }

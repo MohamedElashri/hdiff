@@ -6,18 +6,27 @@ import HDiffGtkSnapshot
 import SwiftCrossUI
 
 struct Workspace: View {
+    private struct Navigation {
+        var selection: UUID?
+        var welcome: WelcomeScreen.Navigation?
+    }
+
     @State var tabs: [WorkspaceTab] = []
-    @State var selection: UUID? = nil
+    @State private var navigation = Navigation()
+    var selection: UUID? {
+        get { navigation.selection }
+        nonmutating set {
+            if navigation.selection != newValue { navigation.selection = newValue }
+        }
+    }
     @State private var dirtyTabs: Set<UUID> = []
     @State private var savingTabs: Set<UUID> = []
     @State var records: [UUID: WorkspaceRecord] = [:]
     @State private var shelves: [UUID: [ShelfItem]] = [:]
     @State private var tabViews: [UUID: WorkspaceTabOptions] = [:]
-    @State private var viewCheckpoint: Task<Void, Never>?
     @State private(set) var gitTextEdits: [String: Int] = [:]
     @State var shortcut: WorkspaceShortcut?
     @State private var clipboardRequest = 0
-    @State private var welcomeNavigation: WelcomeScreen.Navigation?
     @State private var openingFile = false
     @State var loadingComparisons = 0
     @State var pendingNamedInputs: [IntakeKey: [SourceInput]] = [:]
@@ -36,7 +45,7 @@ struct Workspace: View {
     @State private var externalMergeTab: UUID?
     private let store: WorkspaceStore?
     private let windowID: UUID?
-    private let installation: LinuxInstallation
+    private let updates: LinuxUpdates
     @Environment(\.openWindow) private var openWindow
     @State private var restoredWindows = false
     private let clipboardAtLaunch: Bool
@@ -54,17 +63,18 @@ struct Workspace: View {
     @AppStorage("linuxComparisonColors") private var comparisonColors = ComparisonColors()
     @AppStorage("linuxFollowDesktopAppearance") private var followDesktop = false
     @State var showingTextSettings = false
+    @State private var showingAboutSettings = false
     @State private var showingWindows = false
     @AppStorage("linuxDarkAppearance") private var dark = false
     @State var windowGuard = WorkspaceWindowGuard()
     @State private var liveWindow = WorkspaceStore.LiveWindow()
 
     init(launch: WorkspaceLaunch?, store: WorkspaceStore?, session: WorkspaceStore.Session?, startupNotice: String?,
-         incoming: [String], clipboardAtLaunch: Bool, installation: LinuxInstallation,
+         incoming: [String], clipboardAtLaunch: Bool, updates: LinuxUpdates,
          startupURLs: [URL] = [], windowID: UUID? = nil) {
         self.store = store
         self.windowID = windowID
-        self.installation = installation
+        self.updates = updates
         self.clipboardAtLaunch = clipboardAtLaunch
         self.launch = launch
         launchSession = session
@@ -175,14 +185,14 @@ struct Workspace: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        AllocatedGeometry { size in
             if starting {
                 HStack {
                     ProgressView()
                     Text(launch != nil ? "Opening Comparison…" : "Reopening Comparisons…")
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                windowContents(width: max(Double(geometry.size.width), 880))
+                windowContents(width: max(size.width, 880))
             }
         }
         .frame(minWidth: 880, minHeight: 500)
@@ -195,6 +205,7 @@ struct Workspace: View {
         .environment(\.comparisonColors, comparisonColors)
         .inspectWindow { window in
             hdiff_window_set_theme(window.widgetPointer, effectiveDark ? 1 : 0)
+            hdiff_window_set_menubar_hidden(window.widgetPointer, showingTextSettings && showingAboutSettings ? 1 : 0)
             store?.register(liveWindow, id: windowID)
             liveWindow.snapshot = { !starting && savingTabs.isEmpty && closingTab == nil && !confirmingWindowClose ? currentSession : nil }
             liveWindow.didTransfer = {
@@ -232,6 +243,19 @@ struct Workspace: View {
             windowGuard.incomingURL = { receiveURL($0) }
             windowGuard.hasChangeset = { externalChangesetIndex($0) != nil }
             windowGuard.commandHandler = { performMenu($0) }
+            windowGuard.checkpointForRestart = {
+                guard !starting, loadingComparisons == 0, savingTabs.isEmpty, closingTab == nil,
+                      !confirmingWindowClose, externalMergeTab.map(externalMergeIsSaved) != false else {
+                    throw Core.Failure(message: "Finish the current comparison or save before restarting hdiff.")
+                }
+                let canRestore = store != nil && restoresWorkspace
+                guard dirtyTabs.isEmpty || canRestore else {
+                    throw Core.Failure(message: "Save your changes before restarting hdiff.")
+                }
+                if canRestore, !checkpoint() {
+                    throw Core.Failure(message: "Workspace recovery couldn’t be saved. Try again before restarting.")
+                }
+            }
         }
         .onChange(of: effectiveDark) {
             if let window = windowGuard.nativeWindow {
@@ -239,6 +263,9 @@ struct Workspace: View {
             }
         }
         .onChange(of: restoresWorkspace) { checkpoint() }
+        .onChange(of: showingTextSettings) {
+            if !showingTextSettings && showingAboutSettings { showingAboutSettings = false }
+        }
         .onChange(of: selection) { windowGuard.keepKeyboardFocus() }
         .onFileDrop { !starting && receive($0) }
         .onOpenURL { url in
@@ -262,47 +289,37 @@ struct Workspace: View {
             }
             if let notice { WorkspaceNotice(message: notice, palette: palette) { self.notice = nil } }
             ZStack(alignment: .topLeading) {
-                WelcomeScreen(palette: palette, navigation: welcomeNavigation, incoming: incoming, clipboardAtLaunch: clipboardAtLaunch, clipboardRequest: clipboardRequest,
-                              onClearIncoming: { incoming = [] }, open: { openFromWelcome($0) },
-                              openClipboard: { acceptInputs($0) }, library: $library)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .inspect(.afterUpdate) { widget in
-                        setTabVisible(widget.widgetPointer, selection == nil && !showingTextSettings)
-                    }
-                ForEach(tabs, id: \.id) { tab in
-                    tabContent(tab, width: width)
-                        .environment(\.workspaceShortcut, shortcut?.target == tab.id ? shortcut : nil)
-                        .environment(\.shelfMove, { moveShelfItem($0, from: tab.id) })
-                        .environment(\.shelfRemove, { removeShelfItem($0, from: tab.id) })
-                        .environment(\.shelfOpenOtherInputs, { acceptInputs($0) })
-                        .environment(\.workspaceTabOptions, viewOptions(for: tab))
+                WorkspacePage(visible: selection == nil && !showingTextSettings) {
+                    WelcomeScreen(palette: palette, navigation: navigation.welcome, incoming: incoming, clipboardAtLaunch: clipboardAtLaunch,
+                                  clipboardRequest: clipboardRequest, onClearIncoming: { if !incoming.isEmpty { incoming = [] } },
+                                  open: { openFromWelcome($0) },
+                                  openClipboard: { acceptInputs($0) }, library: $library)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .inspect(.afterUpdate) { widget in
-                    setTabVisible(widget.widgetPointer, selection != nil && !showingTextSettings)
-                    if let container = widget as? Gtk.Fixed {
-                        for (tab, child) in zip(tabs, container.children) {
-                            let active: gboolean = selection == tab.id && !showingTextSettings ? 1 : 0
-                            gtk_widget_set_visible(child.widgetPointer, active)
-                            gtk_widget_set_can_target(child.widgetPointer, active)
-                        }
+                ForEach(tabs, id: \.id) { tab in
+                    WorkspacePage(visible: selection == tab.id && !showingTextSettings) {
+                        tabContent(tab, width: width)
+                            .environment(\.workspaceShortcut, shortcut?.target == tab.id ? shortcut : nil)
+                            .environment(\.shelfMove, { moveShelfItem($0, from: tab.id) })
+                            .environment(\.shelfRemove, { removeShelfItem($0, from: tab.id) })
+                            .environment(\.shelfOpenOtherInputs, { acceptInputs($0) })
+                            .environment(\.workspaceTabOptions, viewOptions(for: tab))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 if showingTextSettings {
-                    LinuxSettings(appearance: $textAppearance, defaults: $comparisonDefaults,
-                                  images: $imageCanvasPreferences, colors: $comparisonColors,
-                                  restoresWorkspace: $restoresWorkspace, useDesktopAppearance: $followDesktop, dark: $dark,
-                                  palette: palette, canRestore: store != nil, installation: installation,
-                                  close: { showingTextSettings = false })
+                    AllocatedGeometry { _ in
+                        LinuxSettings(appearance: $textAppearance, defaults: $comparisonDefaults,
+                                      images: $imageCanvasPreferences, colors: $comparisonColors,
+                                      restoresWorkspace: $restoresWorkspace, useDesktopAppearance: $followDesktop, dark: $dark,
+                                      palette: palette, canRestore: store != nil, updates: updates,
+                                      showingAbout: $showingAboutSettings,
+                                      close: { showingTextSettings = false })
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func setTabVisible(_ child: UnsafeMutablePointer<GtkWidget>, _ visible: Bool) {
-        // Hide the inspect wrapper as well as its descendants from pointer picking.
-        gtk_widget_set_visible(gtk_widget_get_parent(child) ?? child, visible ? 1 : 0)
     }
 
     private var workspaceToolbar: some View {
@@ -387,10 +404,9 @@ struct Workspace: View {
     }
 
     private func showWelcome(_ destination: WelcomeScreen.Navigation.Destination) {
-        selection = nil
-        showingTextSettings = false
-        incoming = []
-        welcomeNavigation = .init(destination: destination)
+        if showingTextSettings { showingTextSettings = false }
+        if !incoming.isEmpty { incoming = [] }
+        navigation = Navigation(welcome: .init(destination: destination))
         checkpoint()
     }
 
@@ -625,13 +641,13 @@ struct Workspace: View {
             let previous = tabViews[tab.id] ?? tab.restoredView ?? defaultView
             guard tabs.contains(where: { $0.id == tab.id }), value != previous else { return }
             tabViews[tab.id] = value
-            viewCheckpoint?.cancel()
+            windowGuard.viewCheckpoint?.cancel()
             if previous.inlineText?.options.staged != value.inlineText?.options.staged {
                 setDirty(tab.id, records[tab.id]?.dirty == true || inlineStaged(tab.id))
                 checkpoint()
                 return
             }
-            viewCheckpoint = Task { @MainActor in
+            windowGuard.viewCheckpoint = Task { @MainActor in
                 do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
                 checkpoint()
             }

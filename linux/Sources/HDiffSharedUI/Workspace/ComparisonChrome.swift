@@ -1,4 +1,9 @@
+import CGtk
+import Gtk
+import GtkBackend
+import HDiffGtkSnapshot
 import SwiftCrossUI
+import struct SwiftCrossUI.Color
 
 struct ComparisonPalette: Equatable {
     var dark = false
@@ -18,19 +23,17 @@ struct ComparisonPalette: Equatable {
     var mutedRGB: UInt32 { dark ? 0xb2b4b8 : 0x626369 }
     var rule: Color { color(dark ? 0x404040 : 0xd6d6d7) }
     var center: Color { editorBackground.map { color(blend($0, with: dark ? 0x353535 : 0xe8e8e8, fraction: 0.20)) } ?? color(dark ? 0x292929 : 0xfafafa) }
-    var card: Color { color(dark ? 0x2b2b2b : 0xf0f0f0) }
+    var card: Color { color(cardRGB) }
+    var cardRGB: UInt32 { dark ? 0x2b2b2b : 0xf0f0f0 }
     var cardBorder: Color { color(dark ? 0x524061 : 0xe1cbee) }
     var pill: Color { color(dark ? 0x303030 : 0xe8e8e8) }
     var activeControl: Color { color(dark ? 0x424043 : 0xdad8dc) }
     var activeBadge: Color { color(dark ? 0x8d55b6 : 0xa274c8) }
     var inactiveBadge: Color { color(dark ? 0x39303f : 0xf0e6f8) }
-    var accent: Color { color(dark ? 0xb179dd : 0x8e4ebc) }
-    var selectedList: Color { color(dark ? 0x212c3e : 0xe0ebfd) }
-    var omitted: Color { color(dark ? 0x393939 : 0xf0f0f0) }
-
-    func fill(_ kind: DiffDocument.Row.Kind, selected: Bool) -> Color {
-        color(fillRGB(kind, selected: selected))
-    }
+    var accent: Color { color(controlAccentRGB) }
+    var controlAccentRGB: UInt32 { dark ? 0xb179dd : 0x8e4ebc }
+    var selectedList: Color { color(selectedListRGB) }
+    var selectedListRGB: UInt32 { dark ? 0x212c3e : 0xe0ebfd }
 
     func fillRGB(_ kind: DiffDocument.Row.Kind, selected: Bool) -> UInt32 {
         if kind != .same && !colors.usesClassic {
@@ -42,10 +45,6 @@ struct ComparisonPalette: Equatable {
         case .added: return dark ? 0x284134 : 0xc5e7cd
         case .removed: return dark ? 0x513337 : 0xf7cfcc
         }
-    }
-
-    func gutter(_ kind: DiffDocument.Row.Kind) -> Color {
-        color(gutterRGB(kind))
     }
 
     func gutterRGB(_ kind: DiffDocument.Row.Kind) -> UInt32 {
@@ -116,18 +115,118 @@ struct ChromeButton: View {
     let action: @MainActor @Sendable () -> Void
 
     var body: some View {
-        Button(action: action) {
-            icon
-                .outline(active ? palette.accent : (enabled ? palette.muted : palette.muted.opacity(0.45)))
-                .frame(width: 24, height: 24)
-                .background {
-                    Circle().fill(active ? palette.activeControl : Color.clear)
+        ChromeButtonWidget().environment(\.chromeButton, self)
+    }
+}
+
+private struct ChromeButtonKey: EnvironmentKey {
+    static let defaultValue: ChromeButton? = nil
+}
+
+private extension EnvironmentValues {
+    var chromeButton: ChromeButton? {
+        get { self[ChromeButtonKey.self] }
+        set { self[ChromeButtonKey.self] = newValue }
+    }
+}
+
+private struct ChromeButtonWidget: GtkWidgetRepresentable {
+    private static let style: Gtk.CSSProvider = {
+        let provider = Gtk.CSSProvider()
+        provider.loadCss(from: """
+            button.hdiff-chrome { min-width: 0; min-height: 0; padding: 0; border: none; box-shadow: none; background: transparent; }
+            button.hdiff-chrome:active { opacity: 0.8; }
+            button.hdiff-chrome:disabled { opacity: 0.5; }
+            """)
+        return provider
+    }()
+
+    struct Drawing: Equatable {
+        let icon: ChromeIcon
+        let ink: Gtk.Color
+        let highlight: Gtk.Color?
+
+        func draw(_ cr: OpaquePointer, width: Int32, height: Int32) {
+            let x = Double(width) / 2, y = Double(height) / 2
+            if let highlight {
+                cairo_set_source_rgba(cr, Double(highlight.red), Double(highlight.green), Double(highlight.blue), Double(highlight.alpha))
+                cairo_arc(cr, x, y, 12, 0, 2 * .pi)
+                cairo_fill(cr)
+            }
+            cairo_set_source_rgba(cr, Double(ink.red), Double(ink.green), Double(ink.blue), Double(ink.alpha))
+            cairo_set_line_width(cr, 1.15)
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND)
+            cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND)
+            for line in icon.lines {
+                guard let start = line.first else { continue }
+                cairo_move_to(cr, x - 7 + start.x * 0.875, y - 7 + start.y * 0.875)
+                for point in line.dropFirst() {
+                    cairo_line_to(cr, x - 7 + point.x * 0.875, y - 7 + point.y * 0.875)
                 }
+            }
+            cairo_stroke(cr)
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .help(title)
-        .accessibleName(title)
+    }
+
+    final class Control {
+        var drawing: Drawing?
+        var title: String?
+        var enabled: Bool?
+        var action: (@MainActor @Sendable () -> Void)?
+    }
+
+    func makeCoordinator() -> Control { Control() }
+
+    func makeGtkWidget(context: Context) -> Gtk.Button {
+        _ = Self.style
+        let button = Gtk.Button()
+        gtk_widget_add_css_class(button.widgetPointer, "hdiff-chrome")
+        button.hasFrame = false
+        let area = gtk_drawing_area_new()!
+        let drawingArea = UnsafeMutableRawPointer(area).assumingMemoryBound(to: GtkDrawingArea.self)
+        gtk_drawing_area_set_content_width(drawingArea, 24)
+        gtk_drawing_area_set_content_height(drawingArea, 24)
+        let control = context.coordinator
+        gtk_drawing_area_set_draw_func(drawingArea, { _, cr, width, height, data in
+            guard let cr, let data else { return }
+            MainActor.assumeIsolated {
+                Unmanaged<Control>.fromOpaque(data).takeUnretainedValue().drawing?.draw(cr, width: width, height: height)
+            }
+        }, Unmanaged.passRetained(control).toOpaque(), { data in
+            if let data { Unmanaged<Control>.fromOpaque(data).release() }
+        })
+        let nativeButton = UnsafeMutableRawPointer(button.widgetPointer).assumingMemoryBound(to: GtkButton.self)
+        gtk_button_set_child(nativeButton, area)
+        button.clicked = { [weak control] _ in control?.action?() }
+        return button
+    }
+
+    func updateGtkWidget(_ button: Gtk.Button, context: Context) {
+        guard let model = context.environment.chromeButton else { return }
+        let control = context.coordinator
+        control.action = model.action
+        let enabled = model.enabled && context.environment.isEnabled
+        if control.enabled != enabled {
+            control.enabled = enabled
+            button.sensitive = enabled
+        }
+        if control.title != model.title {
+            control.title = model.title
+            gtk_widget_set_tooltip_text(button.widgetPointer, model.title)
+            hdiff_accessible_label(UnsafeMutableRawPointer(button.widgetPointer), model.title)
+        }
+        let ink = model.active ? model.palette.accent : (model.enabled ? model.palette.muted : model.palette.muted.opacity(0.45))
+        let drawing = Drawing(icon: model.icon, ink: ink.resolve(in: context.environment).gtkColor,
+                              highlight: model.active ? model.palette.activeControl.resolve(in: context.environment).gtkColor : nil)
+        if control.drawing != drawing {
+            control.drawing = drawing
+            let nativeButton = UnsafeMutableRawPointer(button.widgetPointer).assumingMemoryBound(to: GtkButton.self)
+            if let area = gtk_button_get_child(nativeButton) { gtk_widget_queue_draw(area) }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Button, context: Context) -> ViewSize {
+        ViewSize(24, 24)
     }
 }
 
@@ -160,7 +259,7 @@ struct SideBadge: View {
     }
 }
 
-enum ChromeIcon: Sendable {
+enum ChromeIcon: Equatable, Sendable {
     case blocks, fluid, unified, sidebar, shelf, file, open, swap, edit, home
     case numbers, collapse, find, processing, check, export, appearance, syntax, settings, mergeBase, up, down, left, right, info
     case stacked, oneUp, split, difference, eyedropper

@@ -57,7 +57,6 @@ struct ComparisonScreen: View {
         let collapsed: Bool
         let expanded: Set<Int>
         let palette: ComparisonPalette
-        let change: Int?
         let query: String
         let scope: SearchScope
         let syntax: TextSyntaxJob?
@@ -68,6 +67,7 @@ struct ComparisonScreen: View {
     private final class LaneCache: ObservableObject {
         var inputs: LaneInputs?
         var lanes: [[ContinuousLine]] = []
+        var folds: [Int: Int] = [:]
     }
 
     @State private var paneGeometry: TextPaneGeometry?
@@ -242,8 +242,8 @@ struct ComparisonScreen: View {
                     editingFilters = false
                 }
             } else {
-                GeometryReader { geometry in
-                    workspace(width: max(Double(geometry.size.width), inline ? 320 : 720))
+                AllocatedGeometry { size in
+                    workspace(width: max(size.width, inline ? 320 : 720))
                 }
             }
         }
@@ -257,8 +257,8 @@ struct ComparisonScreen: View {
         .onAppear { checkpoint(document.pair, options) }
         .inspectWindow { reportWindow.pointer = UnsafeMutableRawPointer($0.widgetPointer) }
         .onFileChanges(active && appearance.refreshOnChanges ? document.files : nil) { await refreshFiles() }
-        .task(id: requestedFind) { await search(requestedFind) }
-        .task(id: requestedJob) { await loadSyntax(requestedJob) }
+        .taskWhilePageVisible(id: requestedFind) { await search(requestedFind) }
+        .taskWhilePageVisible(id: requestedJob) { await loadSyntax(requestedJob) }
         .task(id: showSyntax) { if showSyntax { await loadSyntaxCatalog() } }
         .frame(minWidth: inline ? 320 : 720, minHeight: inline ? 280 : 460)
         .foregroundColor(palette.text)
@@ -269,15 +269,13 @@ struct ComparisonScreen: View {
         let sidebarWidth = showChanges && !readerMode ? min(changesWidth ?? 300, width * 0.45) : 0
         let canvasWidth = width - sidebarWidth - (sidebarWidth > 0 ? ResizeGrip.thickness : 0)
         let splitWidth = ((canvasWidth - centerWidth) / 2).rounded(.down)
-        let digitCount = String(max(1, document.rows.count)).count
-        let numberWidth = max(25, ceil(Double(digitCount * appearance.fontSize) * 0.65) + 3)
         let presentation = DiffPresentation(
-            layout: layout, canvasWidth: canvasWidth, leftWidth: splitWidth, centerWidth: centerWidth,
-            palette: palette, lineNumbers: lineNumbers && !readerMode, change: change,
+            canvasWidth: canvasWidth, leftWidth: splitWidth, centerWidth: centerWidth,
+            palette: palette, lineNumbers: lineNumbers && !readerMode,
             query: showFind ? currentFind?.request.query ?? "" : "",
-            searchScope: searchScope, coloring: coloring, appearance: appearance, numberWidth: numberWidth,
-            whitespace: whitespace
+            searchScope: searchScope, coloring: coloring, whitespace: whitespace
         )
+        let sides = writableSides
         return VStack(spacing: 0) {
             titleBar
             if !inline && showShelf && !readerMode, let pair = document.pair.sources {
@@ -362,8 +360,8 @@ struct ComparisonScreen: View {
                 }.padding(6)
                 horizontalRule
             }
-            if showEditOptions { editOptions }
-            footer
+            if showEditOptions { editOptions(writable: sides) }
+            footer(writable: sides)
         }
         .background(palette.chrome)
         .overlay(alignment: .bottomLeading) {
@@ -487,12 +485,14 @@ struct ComparisonScreen: View {
             if let path {
                 ChromeButton(title: "Edit \(side == 0 ? "A" : "B")", icon: .edit, palette: palette) {
                     openEditor(path, side: side)
-                }.contextActions(DesktopFiles.TextEditor.allCases.filter(\.available).map { editor in
-                    .init(title: editor.rawValue) {
-                        externalEditor = editor
-                        openEditor(path, side: side, with: editor)
+                }.contextActions {
+                    DesktopFiles.TextEditor.allCases.filter(\.available).map { editor in
+                        .init(title: editor.rawValue) {
+                            externalEditor = editor
+                            openEditor(path, side: side, with: editor)
+                        }
                     }
-                })
+                }
             }
         }.frame(width: width, height: 26)
     }
@@ -513,17 +513,16 @@ struct ComparisonScreen: View {
                         return false  // Let GTK run its text selection gesture.
                     }
                     guard collapse else { return false }
-                    let folds = displayRows(rows).filter(\.omitted)
-                    guard let fold = folds.first(where: { $0.range.lowerBound == row }) else { return false }
-                    if alternate { expandedFolds.formUnion(folds.map { $0.range.lowerBound - 3 }) }
-                    else { expandedFolds.insert(fold.range.lowerBound - 3) }
+                    guard let fold = laneCache.folds[row] else { return false }
+                    if alternate { expandedFolds.formUnion(laneCache.folds.values) }
+                    else { expandedFolds.insert(fold) }
                     return true
                 }, edit: sourceEditor, contextActions: { _, row, _ in
-                    let folds = displayRows(visibleRows).filter(\.omitted)
-                    guard let fold = folds.first(where: { $0.range.lowerBound == row }) else { return [] }
+                    let folds = laneCache.folds
+                    guard let fold = folds[row] else { return [] }
                     return [
-                        .init(title: "Expand Unchanged Lines") { expandedFolds.insert(fold.range.lowerBound - 3) },
-                        .init(title: "Expand All Unchanged Lines") { expandedFolds.formUnion(folds.map { $0.range.lowerBound - 3 }) }
+                        .init(title: "Expand Unchanged Lines") { expandedFolds.insert(fold) },
+                        .init(title: "Expand All Unchanged Lines") { expandedFolds.formUnion(folds.values) }
                     ]
                 }, layoutChanged: { if paneGeometry != $0 { paneGeometry = $0 } })
             }
@@ -546,8 +545,8 @@ struct ComparisonScreen: View {
 
     private func surfaceContent(_ presentation: DiffPresentation) -> ContinuousTextContent {
         let inputs = LaneInputs(revision: document.revision, edits: edits.choices, layout: layout, collapsed: collapse,
-                                expanded: expandedFolds, palette: presentation.palette, change: presentation.change,
-                                query: presentation.query, scope: presentation.searchScope,
+                                expanded: expandedFolds, palette: presentation.palette,
+                                query: presentation.query, scope: presentation.query.isEmpty ? .both : presentation.searchScope,
                                 syntax: presentation.coloring == nil ? nil : syntaxResponse?.job,
                                 whitespace: presentation.whitespace)
         if laneCache.inputs != inputs {
@@ -559,6 +558,7 @@ struct ComparisonScreen: View {
                                             anchor: firstRow, alignedBlocks: layout == .blocks)
         content.labels = layout == .unified ? ["Unified comparison"] : displayNames.enumerated().map { "\($0.offset == 0 ? "A" : "B"): \($0.element)" }
         content.ribbons = layout != .unified && !document.changes.isEmpty
+        content.selectedChange = change
         return content
     }
 
@@ -597,7 +597,7 @@ struct ComparisonScreen: View {
         .frame(height: 33)
     }
 
-    private var footer: some View {
+    private func footer(writable: [Bool]) -> some View {
         HStack(spacing: 5) {
             ChromeButton(title: "Line Numbers", icon: .numbers, palette: palette, active: lineNumbers) { lineNumbers.toggle() }
             ChromeButton(title: "Collapse Unchanged Lines", icon: .collapse, palette: palette, active: collapse) {
@@ -615,11 +615,11 @@ struct ComparisonScreen: View {
                 showProcessing = false
                 showSyntax.toggle()
             }
-            if (writableSides.contains(true) && change != nil) || !edits.choices.isEmpty || document.pair.sources != nil {
-                Button("Copy A to B") { stage(.a) }.disabled(!canStage(.a))
-                    .altClick { if canStage(.aThenB) { stage(.aThenB) }; return true }
-                Button("Copy B to A") { stage(.b) }.disabled(!canStage(.b))
-                    .altClick { if canStage(.bThenA) { stage(.bThenA) }; return true }
+            if (writable.contains(true) && change != nil) || !edits.choices.isEmpty || document.pair.sources != nil {
+                Button("Copy A to B") { stage(.a) }.disabled(!canStage(.a, writable: writable))
+                    .altClick { stage(.aThenB); return true }
+                Button("Copy B to A") { stage(.b) }.disabled(!canStage(.b, writable: writable))
+                    .altClick { stage(.bThenA); return true }
                 Button("Text Edit Options") { showEditOptions.toggle() }
             }
             Spacer(minLength: 6)
@@ -644,10 +644,10 @@ struct ComparisonScreen: View {
     private var horizontalRule: some View { palette.rule.frame(height: 1) }
     private var verticalRule: some View { palette.rule.frame(width: 1) }
 
-    private var editOptions: some View {
+    private func editOptions(writable: [Bool]) -> some View {
         HStack(spacing: 7) {
-            Button("Keep Both (A then B)") { stage(.aThenB) }.disabled(!canStage(.aThenB))
-            Button("Keep Both (B then A)") { stage(.bThenA) }.disabled(!canStage(.bThenA))
+            Button("Keep Both (A then B)") { stage(.aThenB) }.disabled(!canStage(.aThenB, writable: writable))
+            Button("Keep Both (B then A)") { stage(.bThenA) }.disabled(!canStage(.bThenA, writable: writable))
             Button("Reset Choice") { stage(nil) }
                 .disabled(change.flatMap { edits.choices[$0] } == nil || savingEdits)
             Button("Reset All Choices") { updateEdits([:]) }.disabled(edits.choices.isEmpty || savingEdits)
@@ -663,19 +663,19 @@ struct ComparisonScreen: View {
         .padding(6)
     }
 
-    private func canStage(_ choice: MergeDocument.Choice) -> Bool {
+    private func canStage(_ choice: MergeDocument.Choice, writable: [Bool]) -> Bool {
         guard !savingEdits, !reloading, let change, document.changes.indices.contains(change) else { return false }
-        let sides = writableSides
         switch choice {
-        case .a: return sides[1]
-        case .b: return sides[0]
-        case .aThenB, .bThenA: return sides[0] && sides[1]
+        case .a: return writable[1]
+        case .b: return writable[0]
+        case .aThenB, .bThenA: return writable[0] && writable[1]
         case .base, .neither: return false
         }
     }
 
     private func stage(_ choice: MergeDocument.Choice?) {
-        guard !savingEdits, !reloading, let change, choice.map(canStage) ?? true else { return }
+        guard !savingEdits, !reloading, let change else { return }
+        if let choice, !canStage(choice, writable: writableSides) { return }
         var next = edits.choices
         next[change] = next[change] == choice ? nil : choice
         updateEdits(next)
@@ -822,6 +822,7 @@ struct ComparisonScreen: View {
 
     private func search(_ request: FindRequest?) async {
         guard let request else { findResult = nil; return }
+        guard findResult?.request != request else { return }
         do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
         let rows = visibleRows
         let job = Task.detached(priority: .userInitiated) { FindResult(request: request, rows: rows) }
@@ -1010,11 +1011,12 @@ struct ComparisonScreen: View {
         let palette = presentation.palette
         let unified = layout == .unified
         var lanes: [[ContinuousLine]] = unified ? [[]] : [[], []]
+        laneCache.folds.removeAll(keepingCapacity: true)
         for item in displayRows(rows) {
             let anchor = item.range.lowerBound
             let first = rows[anchor]
-            let selected = first.change != nil && first.change == presentation.change
             if item.omitted {
+                laneCache.folds[anchor] = anchor - 3
                 let fill: UInt32 = palette.dark ? 0x393939 : 0xf0f0f0
                 let placeholder = ContinuousLine(text: "…   \(item.range.count) unchanged lines", anchor: anchor,
                                                  number: 0, background: fill, gutter: fill, synthetic: true)
@@ -1022,22 +1024,24 @@ struct ComparisonScreen: View {
             } else if unified, first.kind == .same {
                 let side = presentation.searchScope == .b && !presentation.query.isEmpty ? 1 : 0
                 let line = side == 0 ? first.left : first.right
-                lanes[0].append(continuousLine(line, side: side, kind: .same, anchor: anchor, selected: false,
+                lanes[0].append(continuousLine(line, side: side, kind: .same, anchor: anchor,
                                               highlights: line.flatMap { highlights?[side][$0.index] } ?? [],
                                               presentation: presentation))
             } else {
                 for side in 0...1 {
-                    let lines = rows[item.range].compactMap { side == 0 ? $0.left : $0.right }
                     let kind = unified ? (side == 0 ? DiffDocument.Row.Kind.removed : .added) : first.kind
                     let lane = unified ? 0 : side
-                    if lines.isEmpty, !unified {
-                        lanes[lane].append(continuousLine(nil, side: side, kind: kind, anchor: anchor,
-                                                         selected: selected, change: first.change, presentation: presentation))
-                    }
-                    for (index, line) in lines.enumerated() {
+                    var index = 0
+                    for row in rows[item.range] {
+                        guard let line = side == 0 ? row.left : row.right else { continue }
                         lanes[lane].append(continuousLine(line, side: side, kind: kind, anchor: unified ? anchor : anchor + index,
-                                                         selected: selected, change: first.change,
+                                                         change: first.change,
                                                          highlights: highlights?[side][line.index] ?? [], presentation: presentation))
+                        index += 1
+                    }
+                    if index == 0, !unified {
+                        lanes[lane].append(continuousLine(nil, side: side, kind: kind, anchor: anchor,
+                                                         change: first.change, presentation: presentation))
                     }
                 }
             }
@@ -1046,7 +1050,7 @@ struct ComparisonScreen: View {
     }
 
     private func continuousLine(_ line: DiffDocument.Row.Line?, side: Int, kind: DiffDocument.Row.Kind,
-                                anchor: Int, selected: Bool, change: Int? = nil, highlights: [DiffDocument.ByteRange] = [],
+                                anchor: Int, change: Int? = nil, highlights: [DiffDocument.ByteRange] = [],
                                 presentation: DiffPresentation) -> ContinuousLine {
         let text = line?.displayText ?? ""
         let palette = presentation.palette
@@ -1059,10 +1063,11 @@ struct ComparisonScreen: View {
         spans += highlights.map { .init(range: $0, color: palette.dark ? 0x77602d : 0xffe28a) }
         let markers = presentation.whitespace == .all || (presentation.whitespace == .changes && kind != .same)
         return ContinuousLine(text: text, anchor: anchor, number: line.map { $0.index + 1 } ?? 0,
-                              background: palette.fillRGB(kind, selected: selected), gutter: palette.gutterRGB(kind),
+                              background: palette.fillRGB(kind, selected: false), gutter: palette.gutterRGB(kind),
                               spans: spans, markers: markers, endsLine: line?.hasLineEnding == true, synthetic: line == nil,
                               originalEnding: line?.text.last, source: side, change: change ?? -1,
-                              ribbon: palette.gutterRGB(kind), selected: selected)
+                              ribbon: palette.gutterRGB(kind),
+                              selectedBackground: change == nil ? nil : palette.fillRGB(kind, selected: true))
     }
 }
 

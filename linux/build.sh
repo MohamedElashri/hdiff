@@ -20,8 +20,11 @@ swift_dir="$root/target/linux-swift"
 "$cargo" build --manifest-path "$root/Cargo.toml" --target-dir "$rust_dir" \
     --locked --release --no-default-features --features bridge --lib
 fingerprint=$(sha256sum "$rust_dir/release/libhdiff.a" | cut -c1-16)
+# Use SwiftCrossUI's metadata hook so it doesn't scan the executable at startup.
+# hdiff ships its version in hdiff-build-info and has no Swift Bundler metadata.
 set -- --package-path "$linux_dir" --scratch-path "$swift_dir" --configuration "$profile" \
     --only-use-versions-from-resolved-file \
+    -Xswiftc -DSWIFT_BUNDLER_METADATA \
     -Xlinker "-L$rust_dir/release" -Xlinker --defsym -Xlinker "hdiff_core_build=0x$fingerprint"
 if [ "${HDIFF_STATIC_SWIFT:-0}" = 1 ]; then
     set -- "$@" --static-swift-stdlib

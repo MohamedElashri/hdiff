@@ -1,7 +1,10 @@
 import CGtk
 import Foundation
+import Gtk
+import GtkBackend
 import HDiffGtkSnapshot
 import SwiftCrossUI
+import struct SwiftCrossUI.Color
 
 extension ComparisonPair {
     var localPaths: [String?] {
@@ -51,23 +54,27 @@ struct InspectedText {
     }
 
     static func endings(_ text: String) -> String {
-        var counts: [String: Int] = [:]
-        for character in text {
-            switch character {
-            case "\r\n": counts["CRLF", default: 0] += 1
-            case "\n": counts["LF", default: 0] += 1
-            case "\r": counts["CR", default: 0] += 1
+        // CR and LF are single ASCII bytes and cannot occur inside a multibyte UTF-8 sequence.
+        var lf = 0, crlf = 0, cr = 0
+        var previousWasCR = false
+        for byte in text.utf8 {
+            switch byte {
+            case 0x0A:
+                if previousWasCR { crlf += 1 } else { lf += 1 }
+            case 0x0D: cr += 1
             default: break
             }
+            previousWasCR = byte == 0x0D
         }
-        return counts.isEmpty ? "None" : ["LF", "CRLF", "CR"].compactMap { ending in
-            counts[ending].map { "\(ending) (\($0.formatted()))" }
-        }.joined(separator: ", ")
+        let endings = [("LF", lf), ("CRLF", crlf), ("CR", cr - crlf)].compactMap { name, count in
+            count == 0 ? nil : "\(name) (\(count.formatted()))"
+        }
+        return endings.isEmpty ? "None" : endings.joined(separator: ", ")
     }
 }
 
 struct FileFacts: Sendable {
-    enum Field: String, CaseIterable {
+    enum Field: String, CaseIterable, Sendable {
         case location = "Path", type = "Type", size = "Size", dimensions = "Dimensions", range = "Dynamic Range"
         case profile = "Color Profile"
         case encoding = "Encoding", endings = "Line Endings", modified = "Modified", created = "Created"
@@ -160,10 +167,15 @@ struct FileComparisonRequest: Sendable {
 }
 
 struct FileComparisonPanel: View {
+    private struct Inspection {
+        let revision: UUID?
+        let rows: [FileFactRow]
+    }
+
     let request: FileComparisonRequest
     let palette: ComparisonPalette
     let close: @MainActor @Sendable () -> Void
-    @State private var results: [FileFacts]?
+    @State private var inspection: Inspection?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -185,36 +197,143 @@ struct FileComparisonPanel: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            if let results {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(FileFacts.Field.allCases.filter { field in results.contains { $0.fields[field] != nil } }, id: \.self) { field in
-                            property(field, results: results)
-                        }
-                    }
-                }.frame(height: 130)
+            if let inspection {
+                FileFactsTable()
+                    .environment(\.fileFactsTable, FileFactsTable.Model(rows: inspection.rows, dark: palette.dark))
+                    .frame(maxWidth: .infinity)
             } else {
                 Text("Reading file properties…").font(.system(size: 12)).foregroundColor(palette.muted)
             }
         }
         .padding(8).background(palette.card)
-        .task(id: request.revision) {
+        .taskWhilePageVisible(id: request.revision) {
             let request = request
-            let result = await Task.detached(priority: .utility) { request.inspect() }.value
-            if !Task.isCancelled { results = result }
+            if let inspection, inspection.revision == request.revision { return }
+            let result = await Task.detached(priority: .utility) {
+                let facts = request.inspect()
+                return FileFacts.Field.allCases.compactMap { field -> FileFactRow? in
+                    let left = facts[0].fields[field]
+                    let right = facts[1].fields[field]
+                    guard left != nil || right != nil else { return nil }
+                    return FileFactRow(field: field, left: left, right: right)
+                }
+            }.value
+            if !Task.isCancelled { inspection = Inspection(revision: request.revision, rows: result) }
         }
     }
+}
 
-    private func property(_ field: FileFacts.Field, results: [FileFacts]) -> some View {
-        let different = results[0].fields[field] != results[1].fields[field]
-        return HStack(alignment: .top, spacing: 8) {
-            Text(field.rawValue).font(.system(size: 11)).foregroundColor(palette.muted).frame(width: 105, alignment: .leading)
-            ForEach([0, 1], id: \.self) { side in
-                Text(results[side].fields[field] ?? "—").font(.system(size: 11))
-                    .lineLimit(field == .attributes ? nil : 2).textSelectionEnabled()
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 3)
-                    .background(different ? palette.selectedList : palette.card)
+private struct FileFactRow: Equatable, Sendable {
+    let field: FileFacts.Field
+    let left: String?
+    let right: String?
+}
+
+private struct FileFactsTableKey: EnvironmentKey {
+    static let defaultValue = FileFactsTable.Model(rows: [], dark: false)
+}
+
+private extension EnvironmentValues {
+    var fileFactsTable: FileFactsTable.Model {
+        get { self[FileFactsTableKey.self] }
+        set { self[FileFactsTableKey.self] = newValue }
+    }
+}
+
+private struct FileFactsTable: GtkWidgetRepresentable {
+    struct Model: Sendable {
+        let rows: [FileFactRow]
+        let dark: Bool
+    }
+
+    final class Coordinator {
+        let table = Gtk.Box(spacing: 3)
+        var content: Model?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeGtkWidget(context: Context) -> Gtk.ScrolledWindow {
+        let scroll = Gtk.ScrolledWindow()
+        scroll.setScrollBarPresence(hasVerticalScrollBar: true, hasHorizontalScrollBar: false)
+        scroll.setChild(context.coordinator.table)
+        gtk_widget_add_css_class(scroll.widgetPointer, "hdiff-facts")
+        _ = Self.installStyles
+        return scroll
+    }
+
+    func updateGtkWidget(_ scroll: Gtk.ScrolledWindow, context: Context) {
+        let content = context.environment.fileFactsTable
+        let previous = context.coordinator
+        if previous.content?.dark != content.dark {
+            gtk_widget_remove_css_class(scroll.widgetPointer, content.dark ? "hdiff-facts-light" : "hdiff-facts-dark")
+            gtk_widget_add_css_class(scroll.widgetPointer, content.dark ? "hdiff-facts-dark" : "hdiff-facts-light")
+        }
+        if previous.content?.rows != content.rows {
+            previous.table.removeAll()
+            for row in content.rows {
+                previous.table.add(makeRow(row))
             }
         }
+        previous.content = content
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.ScrolledWindow, context: Context) -> ViewSize {
+        ViewSize(proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 0, 130)
+    }
+
+    private func makeRow(_ row: FileFactRow) -> Gtk.Box {
+        let box = Gtk.Box(orientation: .horizontal, spacing: 8)
+        let heading = Gtk.Label(string: row.field.rawValue)
+        heading.xalign = 0
+        heading.yalign = 0
+        heading.ellipsize = .end
+        gtk_widget_set_size_request(heading.widgetPointer, 105, -1)
+        gtk_widget_add_css_class(heading.widgetPointer, "hdiff-fact-heading")
+        box.add(heading)
+
+        let values = Gtk.Box(orientation: .horizontal, spacing: 8)
+        gtk_box_set_homogeneous(UnsafeMutableRawPointer(values.widgetPointer).assumingMemoryBound(to: GtkBox.self), 1)
+        gtk_widget_set_hexpand(values.widgetPointer, 1)
+        for value in [row.left, row.right] {
+            let label = Gtk.Label(string: value ?? "—")
+            label.selectable = true
+            label.xalign = 0
+            label.yalign = 0
+            label.wrap = true
+            label.lineWrapMode = .wordCharacter
+            if row.field != .attributes {
+                label.lines = 2
+                label.ellipsize = .end
+            }
+            gtk_widget_add_css_class(label.widgetPointer, "hdiff-fact-value")
+            if row.left != row.right { gtk_widget_add_css_class(label.widgetPointer, "hdiff-fact-changed") }
+            values.add(label)
+        }
+        box.add(values)
+        return box
+    }
+
+    private static let installStyles: Void = {
+        guard let display = gdk_display_get_default(), let provider = gtk_css_provider_new() else { return }
+        defer { g_object_unref(UnsafeMutableRawPointer(provider)) }
+        let variants = [false, true].map { dark in
+            let palette = ComparisonPalette(dark: dark)
+            let theme = dark ? "hdiff-facts-dark" : "hdiff-facts-light"
+            return """
+            .\(theme) .hdiff-fact-heading { color: \(cssColor(palette.mutedRGB)); }
+            .\(theme) .hdiff-fact-value { color: \(cssColor(palette.textRGB)); }
+            .\(theme) .hdiff-fact-changed { background-color: \(cssColor(palette.selectedListRGB)); }
+            """
+        }.joined(separator: "\n")
+        gtk_css_provider_load_from_string(provider, """
+            .hdiff-facts label { font-size: 11px; }
+            .hdiff-facts .hdiff-fact-value { padding: 0 3px; }
+            """ + "\n" + variants)
+        gtk_style_context_add_provider_for_display(display, OpaquePointer(provider), UInt32(GTK_STYLE_PROVIDER_PRIORITY_APPLICATION))
+    }()
+
+    private static func cssColor(_ rgb: UInt32) -> String {
+        String(format: "#%06x", rgb)
     }
 }

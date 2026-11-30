@@ -1,7 +1,9 @@
 import Foundation
 import CGtk
 import Gtk
-import SwiftCrossUI
+import GtkBackend
+import HDiffGtkSnapshot
+@_spi(Backends) import SwiftCrossUI
 
 func pathName(_ path: String) -> String {
     let name = URL(fileURLWithPath: path).lastPathComponent
@@ -101,6 +103,279 @@ struct WorkspaceSourceBar: View {
     }
 }
 
+/// Keeps the current tree projection across layout passes for the same inputs.
+final class WorkspaceOutlineCache<Key: Equatable, Value>: ObservableObject {
+    private var entry: (Key, Value)?
+
+    func value(for key: Key, make: () -> Value) -> Value {
+        if let (previous, value) = entry, previous == key { return value }
+        let value = make()
+        entry = (key, value)
+        return value
+    }
+}
+
+struct WorkspaceNameFilter: View {
+    @Binding var filter: String
+    @State private var editor = Editor()
+
+    private final class Editor: ObservableObject {
+        var text = ""
+        var pending: Task<Void, Never>?
+
+        deinit { pending?.cancel() }
+    }
+
+    var body: some View {
+        TextField("Filter file names", text: Binding { editor.text } set: { text in
+            guard editor.text != text else { return }
+            editor.text = text
+            editor.pending?.cancel()
+            let destination = $filter
+            editor.pending = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                if destination.wrappedValue != text { destination.wrappedValue = text }
+            }
+        })
+        .onSubmit {
+            editor.pending?.cancel()
+            if filter != editor.text { filter = editor.text }
+        }
+    }
+}
+
+/// A tree row has one Swift view node and can expose several native click targets.
+struct NativeTreeRow: View {
+    enum Highlight: String { case none, alternate, selected }
+
+    struct Cell {
+        let x: Double
+        let width: Double
+        let title: String
+        var symbol: String? = nil
+        var symbolColor: UInt32? = nil
+        var date: String? = nil
+        var size: String? = nil
+        var fontSize = 12
+        var indent = 8
+        var centered = false
+        var highlight = Highlight.none
+        var visible = true
+        var enabled = true
+        var tooltip: String?
+        var accessibleName: String?
+        let select: @MainActor @Sendable () -> Void
+        var open: (@MainActor @Sendable () -> Void)?
+        var actions: (@MainActor @Sendable () -> [ContextAction])?
+    }
+
+    let width: Double
+    let height: Double
+    let palette: ComparisonPalette
+    var alternate = false
+    let cells: [Cell]
+
+    var body: some View {
+        NativeTreeRowWidget().environment(\.nativeTreeRow, self)
+    }
+}
+
+private struct NativeTreeRowKey: EnvironmentKey {
+    static let defaultValue: NativeTreeRow? = nil
+}
+
+private extension EnvironmentValues {
+    var nativeTreeRow: NativeTreeRow? {
+        get { self[NativeTreeRowKey.self] }
+        set { self[NativeTreeRowKey.self] = newValue }
+    }
+}
+
+private struct NativeTreeRowWidget: GtkWidgetRepresentable {
+    struct LabelStyle: Equatable {
+        let text: String?
+        let size: Int
+        let rgb: UInt32
+    }
+
+    @MainActor
+    final class ButtonCell {
+        let button = Gtk.Button()
+        let title = Gtk.Label(string: "")
+        private lazy var symbol = Gtk.Label(string: "")
+        private lazy var date = Gtk.Label(string: "")
+        private lazy var size = Gtk.Label(string: "")
+        private lazy var box = Gtk.Box(orientation: .horizontal, spacing: 6)
+        private lazy var context = NativeContextAnchor()
+        private lazy var open = ModifierClickHandler()
+        private var labelStyles: [LabelStyle] = []
+        private var model: NativeTreeRow.Cell?
+        private var dark: Bool?
+        private var height: Double?
+        let centered: Bool
+
+        init(centered: Bool) {
+            self.centered = centered
+            button.hasFrame = false
+            gtk_widget_add_css_class(button.widgetPointer, "hdiff-tree-cell")
+            let raw = UnsafeMutableRawPointer(button.widgetPointer)
+            let native = raw.assumingMemoryBound(to: GtkButton.self)
+            if centered {
+                gtk_button_set_child(native, title.widgetPointer)
+            } else {
+                title.xalign = 0
+                date.xalign = 0
+                size.xalign = 1
+                gtk_widget_set_hexpand(title.widgetPointer, 1)
+                gtk_widget_set_size_request(date.widgetPointer, 108, -1)
+                gtk_widget_set_size_request(size.widgetPointer, 62, -1)
+                for label in [symbol, title, date, size] { box.add(label) }
+                gtk_button_set_child(native, box.widgetPointer)
+                context.attach(to: raw)
+                open.attach(to: raw, doubleClick: true)
+            }
+            for label in centered ? [title] : [title, date, size] {
+                gtk_label_set_single_line_mode(label.opaquePointer, 1)
+                gtk_label_set_ellipsize(label.opaquePointer, PANGO_ELLIPSIZE_END)
+            }
+            button.clicked = { [weak self] _ in
+                MainActor.assumeIsolated { self?.model?.select() }
+            }
+        }
+
+        func update(_ cell: NativeTreeRow.Cell, in row: NativeTreeRow, enabled: Bool) {
+            let previous = model
+            model = cell
+            if !centered {
+                context.actions = cell.actions
+                if let action = cell.open { open.action = { action(); return true } }
+                else { open.action = nil }
+            }
+            if previous?.width != cell.width || height != row.height {
+                height = row.height
+                button.setSizeRequest(width: Int(cell.width.rounded()), height: Int(row.height.rounded()))
+            }
+            if previous?.indent != cell.indent, !centered {
+                gtk_widget_set_margin_start(box.widgetPointer, Int32(cell.indent))
+                gtk_widget_set_margin_end(box.widgetPointer, 8)
+            }
+            if button.sensitive != enabled { button.sensitive = enabled }
+            if previous?.visible != cell.visible { gtk_widget_set_visible(button.widgetPointer, cell.visible ? 1 : 0) }
+            if previous?.tooltip != cell.tooltip { gtk_widget_set_tooltip_text(button.widgetPointer, cell.tooltip) }
+            if let name = cell.accessibleName, previous?.accessibleName != name {
+                hdiff_accessible_label(UnsafeMutableRawPointer(button.widgetPointer), name)
+            }
+            if dark != row.palette.dark {
+                dark = row.palette.dark
+                if row.palette.dark { gtk_widget_add_css_class(button.widgetPointer, "hdiff-tree-dark") }
+                else { gtk_widget_remove_css_class(button.widgetPointer, "hdiff-tree-dark") }
+            }
+            if previous?.highlight != cell.highlight {
+                if let old = previous?.highlight, old != .none {
+                    gtk_widget_remove_css_class(button.widgetPointer, "hdiff-tree-\(old.rawValue)")
+                }
+                if cell.highlight != .none {
+                    gtk_widget_add_css_class(button.widgetPointer, "hdiff-tree-\(cell.highlight.rawValue)")
+                }
+            }
+            let ink = row.palette.textRGB
+            let muted = row.palette.mutedRGB
+            let labels = centered ? [title] : [title, symbol, date, size]
+            let styles = [LabelStyle(text: cell.title, size: cell.fontSize, rgb: cell.symbolColor.flatMap { centered ? $0 : nil } ?? ink),
+                          .init(text: cell.symbol, size: cell.symbol == "●" ? 8 : 11, rgb: cell.symbolColor ?? muted),
+                          .init(text: cell.date, size: 10, rgb: muted), .init(text: cell.size, size: 11, rgb: muted)]
+            for (index, label) in labels.enumerated() {
+                let style = styles[index]
+                let prior = labelStyles.indices.contains(index) ? labelStyles[index] : nil
+                if prior?.text != style.text || prior == nil {
+                    gtk_widget_set_visible(label.widgetPointer, style.text == nil ? 0 : 1)
+                    label.label = style.text ?? ""
+                }
+                if (prior?.size != style.size || prior?.rgb != style.rgb), let attributes = pango_attr_list_new() {
+                    pango_attr_list_insert(attributes, pango_attr_size_new_absolute(Int32(style.size) * PANGO_SCALE))
+                    let r = UInt16((style.rgb >> 16) & 255) * 257
+                    let g = UInt16((style.rgb >> 8) & 255) * 257
+                    let b = UInt16(style.rgb & 255) * 257
+                    pango_attr_list_insert(attributes, pango_attr_foreground_new(r, g, b))
+                    gtk_label_set_attributes(label.opaquePointer, attributes)
+                    pango_attr_list_unref(attributes)
+                }
+            }
+            labelStyles = styles
+        }
+    }
+
+    final class Layout {
+        var cells: [ButtonCell] = []
+        var positions: [Double] = []
+        var alternate: Bool?
+        var dark: Bool?
+    }
+
+    func makeCoordinator() -> Layout { Layout() }
+
+    func makeGtkWidget(context: Context) -> Gtk.Fixed {
+        _ = Self.styles
+        return Gtk.Fixed()
+    }
+
+    func updateGtkWidget(_ widget: Gtk.Fixed, context: Context) {
+        guard let row = context.environment.nativeTreeRow else { return }
+        let layout = context.coordinator
+        if layout.alternate != row.alternate {
+            layout.alternate = row.alternate
+            if row.alternate { gtk_widget_add_css_class(widget.widgetPointer, "hdiff-tree-alternate") }
+            else { gtk_widget_remove_css_class(widget.widgetPointer, "hdiff-tree-alternate") }
+        }
+        if layout.dark != row.palette.dark {
+            layout.dark = row.palette.dark
+            if row.palette.dark { gtk_widget_add_css_class(widget.widgetPointer, "hdiff-tree-dark") }
+            else { gtk_widget_remove_css_class(widget.widgetPointer, "hdiff-tree-dark") }
+        }
+        if layout.cells.count != row.cells.count || zip(layout.cells, row.cells).contains(where: { $0.centered != $1.centered }) {
+            widget.removeAllChildren()
+            layout.positions = row.cells.map(\.x)
+            layout.cells = row.cells.map { ButtonCell(centered: $0.centered) }
+            for (cell, x) in zip(layout.cells, layout.positions) { widget.put(cell.button, x: x, y: 0) }
+        }
+        for (index, cell) in row.cells.enumerated() {
+            let control = layout.cells[index]
+            if layout.positions[index] != cell.x {
+                layout.positions[index] = cell.x
+                widget.move(control.button, x: cell.x, y: 0)
+            }
+            control.update(cell, in: row, enabled: cell.enabled && context.environment.isEnabled)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Fixed, context: Context) -> ViewSize {
+        guard let row = context.environment.nativeTreeRow else { return .zero }
+        return ViewSize(row.width, row.height)
+    }
+
+    private static let styles: Gtk.CSSProvider = {
+        let light = ComparisonPalette()
+        let dark = ComparisonPalette(dark: true)
+        let provider = Gtk.CSSProvider()
+        provider.loadCss(from: """
+            button.hdiff-tree-cell {
+                min-width: 0;
+                min-height: 0;
+                padding: 0;
+                border: none;
+                border-radius: 0;
+                box-shadow: none;
+                background: transparent;
+            }
+            .hdiff-tree-alternate { background: \(String(format: "#%06x", light.cardRGB)); }
+            button.hdiff-tree-cell.hdiff-tree-selected { background: \(String(format: "#%06x", light.selectedListRGB)); }
+            .hdiff-tree-dark.hdiff-tree-alternate { background: \(String(format: "#%06x", dark.cardRGB)); }
+            button.hdiff-tree-cell.hdiff-tree-dark.hdiff-tree-selected { background: \(String(format: "#%06x", dark.selectedListRGB)); }
+            """)
+        return provider
+    }()
+}
+
 struct WorkspaceRows<Row: Identifiable, Item: View>: View {
     let rows: [Row]
     let width: Double
@@ -111,18 +386,13 @@ struct WorkspaceRows<Row: Identifiable, Item: View>: View {
     @State private var viewport = RowViewport()
 
     var body: some View {
-        let start = min(rows.count, viewport.window.lowerBound)
-        let end = min(rows.count, viewport.window.upperBound)
         VStack(spacing: 0) {
             if !rows.isEmpty {
                 ScrollView(.vertical) {
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: Double(start) * rowHeight)
-                        ForEach(Array(rows[start..<end]), id: \.id) { row in
-                            item(row, width).frame(height: rowHeight)
-                        }
-                        Color.clear.frame(height: Double(rows.count - end) * rowHeight)
-                    }
+                    let start = min(rows.count, viewport.window.lowerBound)
+                    let end = min(rows.count, viewport.window.upperBound)
+                    FixedRowColumn(rows: rows[start..<end], count: rows.count, width: width,
+                                   rowHeight: rowHeight, item: item)
                 }
                 .inspect(.afterUpdate) { scroll in
                     let index = reveal.flatMap { id in rows.firstIndex { $0.id == id } }
@@ -134,6 +404,106 @@ struct WorkspaceRows<Row: Identifiable, Item: View>: View {
             }
         }
         .frame(maxHeight: .infinity)
+    }
+}
+
+/// Gives GTK the full scroll extent and lays out only the mounted rows at their final positions.
+private struct FixedRowColumn<Row: Identifiable, Item: View>: View {
+    let rows: ArraySlice<Row>
+    let count: Int
+    let width: Double
+    let rowHeight: Double
+    let item: (Row, Double) -> Item
+
+    var body: some View { EmptyView() }
+
+    func children<Backend: BaseAppBackend>(backend: Backend, snapshots: [ViewGraphSnapshotter.NodeSnapshot]?,
+                                            environment: EnvironmentValues) -> any ViewGraphNodeChildren {
+        Rows(snapshots: snapshots ?? [])
+    }
+
+    func asWidget<Backend: BaseAppBackend>(_ children: any ViewGraphNodeChildren, backend: Backend) -> Backend.Widget {
+        backend.createContainer()
+    }
+
+    func computeLayout<Backend: BaseAppBackend>(_ widget: Backend.Widget, children: any ViewGraphNodeChildren,
+                                                 proposedSize: ProposedViewSize, environment: EnvironmentValues,
+                                                 backend: Backend) -> ViewLayoutResult {
+        .leafView(size: ViewSize(max(0, proposedSize.width.flatMap { $0.isFinite ? $0 : nil } ?? width),
+                                 Double(count) * rowHeight))
+    }
+
+    func commit<Backend: BaseAppBackend>(_ widget: Backend.Widget, children: any ViewGraphNodeChildren,
+                                          layout: ViewLayoutResult, environment: EnvironmentValues, backend: Backend) {
+        let state = children as! Rows
+        var occurrences: [Row.ID: Int] = [:]
+        let keys = rows.map { row in
+            let occurrence = occurrences[row.id, default: 0]
+            occurrences[row.id] = occurrence + 1
+            return Key(id: row.id, occurrence: occurrence)
+        }
+        let wanted = Set(keys)
+        for index in state.mounted.indices.reversed() where !wanted.contains(state.mounted[index].key) {
+            backend.remove(childAt: index, from: widget)
+            state.mounted.remove(at: index)
+        }
+        backend.setSize(of: widget, to: layout.size.vector)
+        let columnWidth = layout.size.width
+        let firstRow = rows.startIndex
+        func place(_ index: Int, size: ViewSize) {
+            let x = max(0, (columnWidth - size.width) / 2)
+            let y = Double(firstRow + index) * rowHeight + (rowHeight - size.height) / 2
+            backend.setPosition(ofChildAt: index, in: widget, to: ViewSize(x, y).vector)
+        }
+
+        for (index, pair) in zip(keys, rows).enumerated() {
+            let (key, row) = pair
+            let view = item(row, width)
+            let mounted: Mounted
+            var rowEnvironment = environment
+            rowEnvironment.onResize = { [weak state] _ in
+                // A row's intrinsic size can change, but the scroll extent stays fixed.
+                if let state, let index = state.mounted.firstIndex(where: { $0.key == key }) {
+                    place(index, size: state.mounted[index].node.commit().size)
+                }
+            }
+            if let previous = state.mounted.firstIndex(where: { $0.key == key }) {
+                mounted = state.mounted[previous]
+                if previous != index {
+                    state.mounted.swapAt(previous, index)
+                    backend.swap(childAt: previous, withChildAt: index, in: widget)
+                }
+            } else {
+                let snapshot = state.snapshots.indices.contains(index) ? state.snapshots[index] : nil
+                let node = AnyViewGraphNode(for: view, backend: backend, snapshot: snapshot, environment: rowEnvironment)
+                mounted = Mounted(key: key, node: node)
+                state.mounted.insert(mounted, at: index)
+                backend.insert(node.widget.into(), into: widget, at: index)
+            }
+            let proposal = ProposedViewSize(ViewSize(columnWidth, rowHeight))
+            _ = mounted.node.computeLayout(with: view, proposedSize: proposal, environment: rowEnvironment)
+            place(index, size: mounted.node.commit().size)
+        }
+        state.snapshots = []
+    }
+
+    private struct Key: Hashable {
+        let id: Row.ID
+        let occurrence: Int
+    }
+
+    private struct Mounted {
+        let key: Key
+        let node: AnyViewGraphNode<Item>
+    }
+
+    private final class Rows: ViewGraphNodeChildren {
+        var snapshots: [ViewGraphSnapshotter.NodeSnapshot]
+        var mounted: [Mounted] = []
+
+        init(snapshots: [ViewGraphSnapshotter.NodeSnapshot]) { self.snapshots = snapshots }
+        var widgets: [AnyWidget] { mounted.map(\.node.widget) }
+        var erasedNodes: [ErasedViewGraphNode] { mounted.map { ErasedViewGraphNode(wrapping: $0.node) } }
     }
 }
 
@@ -178,7 +548,8 @@ private final class RowViewport: ObservableObject {
 
     private func update(_ adjustment: UnsafeMutablePointer<GtkAdjustment>) {
         let pageSize = gtk_adjustment_get_page_size(adjustment)
-        if let row = pendingReveal, pageSize > 0 {
+        guard pageSize > 0 else { return }
+        if let row = pendingReveal {
             let position = Double(row) * height
             if gtk_adjustment_get_upper(adjustment) >= position + height {
                 pendingReveal = nil

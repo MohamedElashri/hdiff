@@ -2,58 +2,23 @@ import AppKit
 import HDiffReleaseSupport
 import SwiftUI
 
-@MainActor
-struct AboutHDiff: View {
-    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-    @ViewState private var message = "Check GitHub for the latest stable release."
-    @ViewState private var busy = false
-    @ViewState private var release: GitHubRelease?
-    @ViewState private var downloaded: URL?
+@MainActor @Observable
+final class MacUpdates {
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
+    var message = "Check GitHub for the latest stable release."
+    private(set) var busy = false
+    private(set) var release: GitHubRelease?
+    private(set) var downloaded: (file: URL, asset: ReleaseDownload)?
+    private(set) var installed = false
 
-    var body: some View {
-        VStack(spacing: 18) {
-            VStack(spacing: 6) {
-                Image(nsImage: NSApplication.shared.applicationIconImage)
-                    .resizable().interpolation(.high).frame(width: 80, height: 80)
-                    .accessibilityHidden(true)
-                Text("hdiff").font(.largeTitle.bold())
-                Text(version.map { "Version \($0)" + (build.map { " (\($0))" } ?? "") } ?? "Development build")
-                    .foregroundStyle(.secondary)
-                Text(HdiffProject.description).multilineTextAlignment(.center)
-            }
-            Text("Developed by \(HdiffProject.author)")
-            HStack(spacing: 16) {
-                Link("GitHub Repository", destination: HdiffProject.repository)
-                Link("Licence · GPL-3.0-only", destination: HdiffProject.license)
-            }
-            GroupBox("Software Updates") {
-                VStack(alignment: .leading, spacing: 11) {
-                    Text(message)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 10) {
-                        Button("Check for Updates") { Task { await check() } }
-                        if let downloaded {
-                            Button("Open Disk Image") {
-                                if !NSWorkspace.shared.open(downloaded) { message = "Finder couldn’t open the disk image." }
-                            }
-                        } else if let release {
-                            Button("Download Update") { Task { await download(release) } }
-                        }
-                        Spacer(minLength: 0)
-                        if let release { Link("Release Notes", destination: release.page) }
-                    }
-                    .disabled(busy)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(5)
-            }
-        }
+    var preferredFormat: ReleaseFormat {
+        version != nil && MacUpdateInstallation.canInstall(in: bundle) ? .macOSZip : .dmg
     }
 
-    private func check() async {
-        guard !busy else { return }
+    func check() async {
+        guard !busy, !installed else { return }
         busy = true
         defer { busy = false }
         release = nil
@@ -72,20 +37,129 @@ struct AboutHDiff: View {
         }
     }
 
-    private func download(_ release: GitHubRelease) async {
-        guard !busy else { return }
+    func download(format: ReleaseFormat) async {
+        guard !busy, !installed, let release else { return }
         busy = true
         defer { busy = false }
-        message = "Downloading and verifying the disk image…"
+        message = "Downloading and verifying the update…"
         do {
             let downloads = try FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask,
                                                         appropriateFor: nil, create: true)
-            downloaded = try await release.asset(for: .dmg).save(in: downloads)
-            let folder = Bundle.main.bundleURL.deletingLastPathComponent().path
-            let location = (folder as NSString).abbreviatingWithTildeInPath
-            message = "Disk image verified. Quit hdiff before replacing the app in \(location)."
+            let asset = try release.asset(for: format)
+            let file = try await Task.detached { try await asset.save(in: downloads) }.value
+            downloaded = (file, asset)
+            if format == .dmg {
+                let location = (bundle.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+                message = "Disk image verified. Quit hdiff before replacing the app in \(location)."
+            } else {
+                message = "hdiff \(release.version) is verified and ready to install."
+            }
         } catch {
             message = error.localizedDescription
+        }
+    }
+
+    func install() async {
+        guard !busy, !installed, let downloaded, downloaded.asset.format == .macOSZip else { return }
+        busy = true
+        defer { busy = false }
+        message = "Installing the verified update…"
+        let bundle = bundle, version = version
+        do {
+            try await Task.detached {
+                try MacUpdateInstallation.install(downloaded.file, asset: downloaded.asset, at: bundle, replacing: version)
+            }.value
+            installed = true
+            message = "hdiff \(downloaded.asset.version) is installed. Restart to use it."
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}
+
+@MainActor
+struct AboutHDiff: View {
+    let updates: MacUpdates
+    let restart: @MainActor (URL) throws -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        Image(nsImage: NSApplication.shared.applicationIconImage)
+                            .resizable().interpolation(.high).frame(width: 54, height: 54)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("hdiff").font(.system(size: 26, weight: .bold))
+                            Text(updates.version.map { "Version \($0)" + (updates.build.map { " (\($0))" } ?? "") } ?? "Development build")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    GroupBox("Software Updates") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(updates.message)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let release = updates.release {
+                                Link("Release Notes", destination: release.page)
+                                if !updates.installed, updates.preferredFormat == .macOSZip,
+                                   updates.downloaded?.asset.format != .dmg {
+                                    Button("Download Disk Image") { Task { await updates.download(format: .dmg) } }
+                                        .buttonStyle(.link)
+                                        .disabled(updates.busy)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(4)
+                    }
+                    Text(HdiffProject.description)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Developed by \(HdiffProject.author)").foregroundStyle(.secondary)
+                        HStack(spacing: 13) {
+                            Link("GitHub Repository", destination: HdiffProject.repository)
+                            Link("Licence · GPL-3.0-only", destination: HdiffProject.license)
+                        }
+                    }
+                    .font(.callout)
+                }
+                .frame(maxWidth: 540, alignment: .leading)
+                .padding(18)
+                .frame(maxWidth: .infinity)
+            }
+            Divider()
+            HStack(spacing: 9) {
+                Spacer(minLength: 0)
+                if updates.release != nil, !updates.installed {
+                    Button("Check Again") { Task { await updates.check() } }
+                }
+                primaryAction.buttonStyle(.borderedProminent)
+            }
+            .disabled(updates.busy)
+            .padding(12)
+        }
+    }
+
+    @ViewBuilder
+    private var primaryAction: some View {
+        if updates.installed {
+            Button("Restart hdiff") {
+                do { try restart(updates.bundle) }
+                catch { updates.message = error.localizedDescription }
+            }
+        } else if let downloaded = updates.downloaded {
+            if downloaded.asset.format == .macOSZip {
+                Button("Install Update") { Task { await updates.install() } }
+            } else {
+                Button("Open Disk Image") {
+                    if !NSWorkspace.shared.open(downloaded.file) { updates.message = "Finder couldn’t open the disk image." }
+                }
+            }
+        } else if updates.release != nil {
+            Button("Download Update") { Task { await updates.download(format: updates.preferredFormat) } }
+        } else {
+            Button("Check for Updates") { Task { await updates.check() } }
         }
     }
 }

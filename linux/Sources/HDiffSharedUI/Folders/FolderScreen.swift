@@ -1,8 +1,4 @@
-import CGtk
 import Foundation
-import Gtk
-import GtkBackend
-import HDiffGtkSnapshot
 import SwiftCrossUI
 
 struct FolderScreen: View {
@@ -30,9 +26,9 @@ struct FolderScreen: View {
     @State private var scanning = false
     @State private var applying = false
     @State private var collapsed: Set<String> = []
+    @State private var outlineCache = WorkspaceOutlineCache<OutlineRequest, [OutlineEntry]>()
     @State private var inspection: FolderInspection?
     @State private var inspectionRequest: UUID?
-    @State private var watching: FileSnapshot?
     @AppStorage("linuxFolderAppearance") private var folderAppearance = FolderAppearance()
     @AppStorage("linuxFolderLiveUpdates") private var liveUpdates = true
     @AppStorage(FolderAppearance.confirmCopiesKey) private var confirmCopies = true
@@ -84,21 +80,12 @@ struct FolderScreen: View {
         self.active = active
     }
 
-    private var visible: [FolderRow] {
-        let matches = snapshot.rows.filter { (status ?? .all).includes($0) &&
-            (filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter)) }
-        let paths = Set(matches.flatMap { [$0.path] + $0.parents })
-        return snapshot.rows.filter { row in
-            paths.contains(row.path) && (filtering || row.parents.allSatisfy { !collapsed.contains($0) })
-        }.sorted { $0.path.split(separator: "/").lexicographicallyPrecedes($1.path.split(separator: "/")) }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             WorkspaceHeading(title: displayNames.joined(separator: " | "),
-                             detail: "\(snapshot.rows.filter { $0.kind != .same }.count) changes",
+                             detail: "\(snapshot.changeCount) changes",
                              palette: palette) {
-                TextField("Filter file names", text: $filter).frame(width: 180)
+                WorkspaceNameFilter(filter: $filter).frame(width: 180)
                 Button("View Options") { showingTreeControls.toggle() }
                 Button(snapshot.hideHidden ? "Show Hidden" : "Hide Hidden") {
                     Task { await refresh(roots: snapshot.roots, hidden: !snapshot.hideHidden, rules: snapshot.rules) }
@@ -178,9 +165,9 @@ struct FolderScreen: View {
             }
         }
         .onAppear {
-            refreshWatch()
             updateExpansion()
-            showingShelf = tabOptions?.wrappedValue.shelfVisible ?? false
+            let shelfVisible = tabOptions?.wrappedValue.shelfVisible ?? false
+            if showingShelf != shelfVisible { showingShelf = shelfVisible }
         }
         .onChange(of: folderAppearance.expansion) { updateExpansion() }
         .onChange(of: filter) { clearHiddenSelection() }
@@ -188,7 +175,7 @@ struct FolderScreen: View {
         .onChange(of: collapsed) { clearHiddenSelection() }
         .onChange(of: showingShelf) { tabOptions?.wrappedValue.shelfVisible = showingShelf }
         .onChange(of: shortcut) { if let action = shortcut?.action { handle(action) } }
-        .onFileChanges(active && liveUpdates ? watching : nil) {
+        .onFileChanges(active && liveUpdates ? snapshot.files : nil) {
             await refresh(roots: snapshot.roots, keepSelection: true)
         }
     }
@@ -199,20 +186,55 @@ struct FolderScreen: View {
         var id: String { row.id }
     }
 
-    private var displayedRows: [OutlineEntry] {
-        visible.enumerated().map { OutlineEntry(row: $0.element, alternate: folderAppearance.alternateRows && $0.offset % 2 == 1) }
+    private struct OutlineRequest: Equatable {
+        let revision: UUID
+        let filter: String
+        let status: StatusFilter
+        let collapsed: Set<String>
+        let alternate: Bool
     }
+
+    private var displayedRows: [OutlineEntry] {
+        let request = OutlineRequest(revision: snapshot.outline.revision, filter: filter, status: status ?? .all,
+                                     collapsed: filtering ? [] : collapsed, alternate: folderAppearance.alternateRows)
+        return outlineCache.value(for: request) {
+            let entries = snapshot.outline.entries
+            let paths: Set<String>?
+            if filtering {
+                var matches: Set<String> = []
+                for entry in entries where request.status.includes(entry.row) &&
+                    (request.filter.isEmpty || entry.row.path.localizedCaseInsensitiveContains(request.filter)) {
+                    matches.insert(entry.row.path)
+                    matches.formUnion(entry.parents)
+                }
+                paths = matches
+            } else {
+                paths = nil
+            }
+            var result: [OutlineEntry] = []
+            for entry in entries {
+                let shown = paths?.contains(entry.row.path) ?? request.collapsed.isDisjoint(with: entry.parents)
+                if shown {
+                    result.append(OutlineEntry(row: entry.row, alternate: request.alternate && result.count % 2 == 1))
+                }
+            }
+            return result
+        }
+    }
+
+    private var visible: [FolderRow] { displayedRows.map(\.row) }
 
     private var rowHeight: Double { folderAppearance.largeRows ? 34 : 26 }
     private var showDates: Bool { folderAppearance.dates && width >= 790 }
 
     private func updateExpansion() {
-        switch folderAppearance.expansion {
-        case .all: collapsed = []
+        let next: Set<String> = switch folderAppearance.expansion {
+        case .all: []
         case .changed:
-            collapsed = directories.subtracting(Set(snapshot.rows.filter { $0.kind != .same }.flatMap(\.parents)))
-        case .none: collapsed = directories
+            directories.subtracting(Set(snapshot.rows.filter { $0.kind != .same }.flatMap(\.parents)))
+        case .none: directories
         }
+        if collapsed != next { collapsed = next }
     }
 
     private var displayNames: [String] {
@@ -301,26 +323,35 @@ struct FolderScreen: View {
     }
 
     private func outlineRow(_ row: FolderRow, width: Double, alternate: Bool) -> some View {
-        let depth = min(row.parents.count, 9)
-        let indent = Double(depth * 13)
-        return HStack(spacing: 0) {
-            Spacer(minLength: 0).frame(width: indent)
-            if row.left == "Directory" || row.right == "Directory" {
-                Button {
-                    if collapsed.contains(row.path) { collapsed.remove(row.path) }
-                    else { collapsed.insert(row.path) }
-                } label: {
-                    Text(collapsed.contains(row.path) ? "▸" : "▾").untruncatedLabel().frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .help(collapsed.contains(row.path) ? "Expand Folder" : "Collapse Folder")
-                .disabled(filtering)
-            } else {
-                Spacer(minLength: 0).frame(width: 24)
-            }
-            rowView(row, width: width, leading: indent + 24, alternate: alternate)
+        let indent = Double(min(row.parents.count, 9) * 13)
+        let leading = indent + 24
+        let sideWidth = max(0, (width - 54) / 2)
+        let isDirectory = row.left == "Directory" || row.right == "Directory"
+        let folded = collapsed.contains(row.path)
+        let expander = NativeTreeRow.Cell(x: indent, width: 24, title: folded ? "▸" : "▾",
+                                          centered: true, visible: isDirectory, enabled: !filtering,
+                                          tooltip: folded ? "Expand Folder" : "Collapse Folder", select: {
+            if !collapsed.insert(row.path).inserted { collapsed.remove(row.path) }
+        })
+        let copies = (0..<2).map { side in
+            let kind = side == 0 ? row.left : row.right
+            let possible = row.error == nil && !underClone(row.path)
+                && (kind == "Directory" || (row.kind != .same && row.canPreview && kind == "File"))
+            let operation = kind == "Directory" ? "Clone" : "Copy"
+            let direction = side == 0 ? "A to B" : "B to A"
+            return NativeTreeRow.Cell(x: sideWidth + Double(side * 27), width: 27, title: side == 0 ? "→" : "←",
+                                      symbolColor: staged[row.path]?.from == side ? palette.controlAccentRGB : palette.mutedRGB,
+                                      centered: true, visible: possible, enabled: !scanning && !applying,
+                                      tooltip: "Stage row \(operation.lowercased()) \(direction)",
+                                      accessibleName: "\(operation) \(direction)", select: {
+                select(row, side: side)
+                if kind == "Directory" { stageClone(row, from: side) } else { stage(row, from: side) }
+            })
         }
-        .frame(width: width, height: rowHeight, alignment: .leading)
+        let left = rowCell(row, side: 0, kind: row.left, x: leading, width: max(0, sideWidth - leading), alternate: alternate)
+        let right = rowCell(row, side: 1, kind: row.right, x: sideWidth + 54, width: sideWidth, alternate: alternate)
+        return NativeTreeRow(width: width, height: rowHeight, palette: palette,
+                             alternate: alternate, cells: [expander, left] + copies + [right])
     }
 
     private var confirmation: some View {
@@ -370,47 +401,24 @@ struct FolderScreen: View {
         }.frame(width: width, height: 23, alignment: .leading).background(palette.card)
     }
 
-    private func rowView(_ row: FolderRow, width: Double, leading: Double, alternate: Bool) -> some View {
-        let cellWidth = max(0, (width - 54) / 2)
-        return HStack(spacing: 0) {
-            rowCell(row, side: 0, kind: row.left, alternate: alternate).frame(width: max(0, cellWidth - leading))
-            ForEach(Array(0...1), id: \.self) { side in
-                let kind = side == 0 ? row.left : row.right
-                let possible = row.error == nil && !underClone(row.path) &&
-                    (kind == "Directory" || (row.kind != .same && row.canPreview && kind == "File"))
-                if possible {
-                    Button(side == 0 ? "→" : "←") {
-                        select(row, side: side)
-                        if kind == "Directory" { stageClone(row, from: side) } else { stage(row, from: side) }
-                    }.buttonStyle(.plain).frame(width: 27, height: 24)
-                        .foregroundColor(staged[row.path]?.from == side ? palette.accent : palette.muted)
-                        .help("Stage row \(kind == "Directory" ? "clone" : "copy") \(side == 0 ? "A to B" : "B to A")")
-                        .accessibleName("\(kind == "Directory" ? "Clone" : "Copy") \(side == 0 ? "A to B" : "B to A")")
-                        .disabled(scanning || applying)
-                } else {
-                    Spacer(minLength: 0).frame(width: 27)
-                }
-            }
-            rowCell(row, side: 1, kind: row.right, alternate: alternate).frame(width: cellWidth)
-        }.frame(width: max(0, width - leading), height: rowHeight)
-        .background(alternate ? palette.card : palette.canvas)
-    }
-
-    private func rowCell(_ row: FolderRow, side: Int, kind: String?, alternate: Bool) -> some View {
+    private func rowCell(_ row: FolderRow, side: Int, kind: String?, x: Double,
+                         width: Double, alternate: Bool) -> NativeTreeRow.Cell {
         let seconds = row.modified.flatMap { $0.indices.contains(side) ? $0[side] : nil }
         let size = row.sizes.indices.contains(side) ? row.sizes[side] : nil
         let date = showDates ? seconds.map { Date(timeIntervalSince1970: Double($0)).formatted(date: .numeric, time: .shortened) } ?? "—" : nil
         let name = kind == nil ? "—" : (filter.isEmpty ? pathName(row.path) : row.path)
-        return Button { select(row, side: side) } label: {
-            FolderRowLabel(name: name, date: date, size: size.map { "\($0.formatted()) B" } ?? "",
-                           height: rowHeight, fontSize: folderAppearance.largeRows ? 14 : 12,
-                           foreground: palette.textRGB, muted: palette.mutedRGB, status: palette.accentRGB(for: row.kind))
+        let highlight: NativeTreeRow.Highlight = if selected?.id == row.id {
+            side == selectedSide ? .selected : .alternate
+        } else {
+            alternate ? .alternate : .none
         }
-        .buttonStyle(.plain)
-        .background(selected?.id == row.id ? (side == selectedSide ? palette.selectedList : palette.card) : (alternate ? palette.card : palette.canvas))
-        .accessibleName("\(side == 0 ? "A" : "B"): \(kind == nil ? "Missing" : row.path)")
-        .doubleClick { activate(row, side: side) }
-        .contextActions(rowActions(row, side: side))
+        return NativeTreeRow.Cell(x: x, width: width, title: name, symbol: "●",
+                                  symbolColor: palette.accentRGB(for: row.kind), date: date,
+                                  size: size.map { "\($0.formatted()) B" } ?? "",
+                                  fontSize: folderAppearance.largeRows ? 14 : 12,
+                                  highlight: highlight, accessibleName: "\(side == 0 ? "A" : "B"): \(kind == nil ? "Missing" : row.path)",
+                                  select: { select(row, side: side) }, open: { activate(row, side: side) },
+                                  actions: { rowActions(row, side: side) })
     }
 
     private func rowActions(_ row: FolderRow, side: Int) -> [ContextAction] {
@@ -574,7 +582,6 @@ struct FolderScreen: View {
             snapshot = next
             if replacedRoots { updateExpansion() }
             onRefresh(snapshot)
-            refreshWatch()
             selected = nil
             preview = nil
             previewRequest = nil
@@ -586,16 +593,6 @@ struct FolderScreen: View {
             notice = error.localizedDescription
             return false
         }
-    }
-
-    private func refreshWatch() {
-        let paths = snapshot.roots.enumerated().flatMap { side, root in
-            [root] + snapshot.rows.compactMap { row -> String? in
-                guard (side == 0 ? row.left : row.right) != nil else { return nil }
-                return root + "/" + row.path
-            }
-        }
-        watching = FileSnapshot(paths: paths)
     }
 
     private func stage(_ row: FolderRow, from: Int) {
@@ -642,81 +639,5 @@ struct FolderScreen: View {
                 if !errors.isEmpty { notice = errors.joined(separator: "\n") }
             } catch { notice = error.localizedDescription }
         }
-    }
-}
-
-private struct FolderRowLabel: GtkWidgetRepresentable {
-    let name: String
-    let date: String?
-    let size: String
-    let height: Double
-    let fontSize: Int
-    let foreground: UInt32
-    let muted: UInt32
-    let status: UInt32
-
-    struct LabelStyle: Equatable {
-        let text: String?
-        let size: Int
-        let rgb: UInt32
-    }
-
-    final class Labels {
-        let dot = Gtk.Label(string: "")
-        let name = Gtk.Label(string: "")
-        let date = Gtk.Label(string: "")
-        let size = Gtk.Label(string: "")
-        var previous: [LabelStyle] = []
-    }
-
-    func makeCoordinator() -> Labels { Labels() }
-
-    func makeGtkWidget(context: Context) -> Gtk.Widget {
-        let box = Gtk.Box(orientation: .horizontal, spacing: 6)
-        let labels = context.coordinator
-        gtk_widget_set_margin_start(labels.dot.widgetPointer, 8)
-        gtk_widget_set_margin_end(labels.size.widgetPointer, 8)
-        gtk_widget_set_hexpand(labels.name.widgetPointer, 1)
-        gtk_widget_set_size_request(labels.dot.widgetPointer, 6, -1)
-        gtk_widget_set_size_request(labels.date.widgetPointer, 108, -1)
-        gtk_widget_set_size_request(labels.size.widgetPointer, 62, -1)
-        for label in [labels.dot, labels.name, labels.date, labels.size] {
-            label.xalign = label === labels.size ? 1 : 0
-            gtk_label_set_single_line_mode(label.opaquePointer, 1)
-            if label !== labels.dot { gtk_label_set_ellipsize(label.opaquePointer, PANGO_ELLIPSIZE_END) }
-            box.add(label)
-        }
-        return box
-    }
-
-    func updateGtkWidget(_ widget: Gtk.Widget, context: Context) {
-        let labels = context.coordinator
-        let styles: [LabelStyle] = [
-            .init(text: "●", size: 8, rgb: status), .init(text: name, size: fontSize, rgb: foreground),
-            .init(text: date, size: 10, rgb: muted), .init(text: size, size: 11, rgb: muted),
-        ]
-        for (index, label) in [labels.dot, labels.name, labels.date, labels.size].enumerated() {
-            let style = styles[index]
-            let previous = labels.previous.indices.contains(index) ? labels.previous[index] : nil
-            if style.text != previous?.text || previous == nil {
-                gtk_widget_set_visible(label.widgetPointer, style.text == nil ? 0 : 1)
-                label.label = style.text ?? ""
-            }
-            if style.size != previous?.size || style.rgb != previous?.rgb, let attributes = pango_attr_list_new() {
-                pango_attr_list_insert(attributes, pango_attr_size_new_absolute(Int32(style.size) * PANGO_SCALE))
-                let r = UInt16((style.rgb >> 16) & 255) * 257
-                let g = UInt16((style.rgb >> 8) & 255) * 257
-                let b = UInt16(style.rgb & 255) * 257
-                pango_attr_list_insert(attributes, pango_attr_foreground_new(r, g, b))
-                gtk_label_set_attributes(label.opaquePointer, attributes)
-                pango_attr_list_unref(attributes)
-            }
-        }
-        labels.previous = styles
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, gtkWidget: Gtk.Widget, context: Context) -> ViewSize {
-        // The columns have fixed heights and the filename ellipsizes in GTK.
-        ViewSize(proposal.width ?? 180, height)
     }
 }

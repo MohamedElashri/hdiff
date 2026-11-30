@@ -9,6 +9,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 struct HDiffApp: App {
     @NSApplicationDelegateAdaptor(HDiffApplicationDelegate.self) private var delegate
     @ViewState private var windows = ComparisonWindows()
+    @ViewState private var updates = MacUpdates()
     @ViewState private var started = false
     @AppStorage("hdiff.menuBarAccess") private var menuBarAccess = false
     @AppStorage(ApplicationAppearance.key) private var appearance = ApplicationAppearance.system
@@ -244,14 +245,15 @@ struct HDiffApp: App {
         }
         .defaultSize(width: 760, height: 540)
         Window("About hdiff", id: "about") {
-            AboutHDiff()
-                .padding(24)
-                .frame(width: 455)
+            AboutHDiff(updates: updates, restart: delegate.restart)
+                .frame(minWidth: 350, minHeight: 245)
                 .preferredColorScheme(appearance.colorScheme)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 490, height: 370)
+        .windowResizability(.contentMinSize)
         Settings {
-            HDiffSettingsView(workspace: windows.primary, menuBarAccess: $menuBarAccess)
+            HDiffSettingsView(workspace: windows.primary, menuBarAccess: $menuBarAccess,
+                              updates: updates, restart: delegate.restart)
                 .preferredColorScheme(appearance.colorScheme)
         }
     }

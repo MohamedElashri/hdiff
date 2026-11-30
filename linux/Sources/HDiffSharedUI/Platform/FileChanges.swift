@@ -41,7 +41,7 @@ struct FileSnapshot: Codable, Equatable, Sendable {
 extension View {
     @MainActor
     func onFileChanges(_ snapshot: FileSnapshot?, perform: @escaping @MainActor () async -> Void) -> some View {
-        task(id: snapshot?.paths) {
+        taskWhilePageVisible(id: snapshot) {
             guard var last = snapshot else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(800)) } catch { return }

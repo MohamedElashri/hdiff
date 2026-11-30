@@ -144,6 +144,9 @@ def merge(desktop):
     base, a, b = merge_inputs(desktop.root)
     out = desktop.root / "merged"
     with desktop.launch("--merge", base, a, b, "--output", out) as process:
+        desktop.click("Jump to Conflict")
+        desktop.click("Conflict 1 · Unresolved")
+        wait(lambda: not desktop.widget("Conflict 1 · Unresolved"), "the closed conflict picker")
         desktop.click("Keep B")
         desktop.key("ctrl+s")
         wait(lambda: out.exists() and out.read_bytes() == b.read_bytes(), "exact CRLF merge output")
@@ -405,6 +408,10 @@ def wrapped_search_info(desktop):
 
     with desktop.launch(a, b) as process:
         wait(lambda: aligned(0), "wrapped rows aligned across both panes")
+        run("xdotool", "windowsize", desktop.window, "920", "685")
+        wait(lambda: "WIDTH=920" in run("xdotool", "getwindowgeometry", "--shell", desktop.window),
+             "the resized comparison window")
+        wait(lambda: aligned(0), "wrapped rows aligned at the narrower width")
         desktop.key("ctrl+f")
         desktop.field("Find in both files", "needle")
         wait(lambda: desktop.widget("1 matching line"), "the case-insensitive search result")
@@ -416,6 +423,84 @@ def wrapped_search_info(desktop):
         wait(lambda: aligned(0), "aligned panes after clearing the highlights")
         desktop.click("Close", kind="GtkLabel")
         wait(lambda: not desktop.widget("Line Endings"), "the closed metadata panel")
+        run("xdotool", "windowsize", desktop.window, "1180", "755")
+        wait(lambda: "WIDTH=1180" in run("xdotool", "getwindowgeometry", "--shell", desktop.window),
+             "the wider comparison window")
+        wait(lambda: aligned(0), "wrapped rows aligned after widening the window")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def resume_file_watch(desktop):
+    a, b = (desktop.root / name for name in ("left.txt", "right.txt"))
+    a.write_text("before\n")
+    b.write_text("after\n")
+
+    with desktop.launch(a, b) as process:
+        wait(lambda: desktop.widget("Change 1 of 1"), "the original difference")
+        desktop.click("Settings")
+        wait(lambda: desktop.widget("General"), "Settings over the comparison")
+        b.write_bytes(a.read_bytes())
+        desktop.click("Done")
+        wait(lambda: desktop.widget("No Differences"), "the change made while the comparison was hidden")
+
+        b.write_text("another change\n")
+        wait(lambda: desktop.widget("Change 1 of 1"), "the next change after restarting the file watcher")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def change_highlight(desktop):
+    a, b = (desktop.root / name for name in ("left.txt", "right.txt"))
+    for path, word in ((a, "before"), (b, "after")):
+        path.write_text(f"Intro\nFirst {word}\nGap\nShared middle\nAnother gap\nSecond {word}\nEnd\n")
+    desktop.environment["HDIFF_SMOKE_CHANGE_COLORS"] = "1"
+    config = Path(desktop.environment["XDG_CONFIG_HOME"])
+    config.mkdir()
+    colors = {"addition": 0x49A859, "deletion": 0xDB796F, "change": 0x8675EA,
+              "conflict": 0xD5A344, "intensity": 0.8, "monochrome": False}
+    with (config / "HDiffSharedUI.plist").open("wb") as preferences:
+        plistlib.dump({"linuxComparisonColors": json.dumps(colors)}, preferences)
+
+    def painted(unified):
+        rows = {title.removeprefix("Paragraph: "): (line, color)
+                for kind, title, line, color in desktop.widgets()
+                if kind == "GtkTextView" and title.startswith("Paragraph: ")}
+        names = ("First before", "First after", "Second before", "Second after")
+        if not all(name in rows for name in names):
+            return None
+        if (rows["First before"][0] != rows["First after"][0]) != unified:
+            return None
+        return [rows[name][1] for name in names]
+
+    with desktop.launch(a, b) as process:
+        wait(lambda: desktop.widget("Change 1 of 2"), "the two changes")
+        for layout in ("Blocks", "Fluid", "Unified"):
+            unified = layout == "Unified"
+            if layout != "Blocks":
+                desktop.click(layout)
+            first = wait(lambda: painted(unified), f"the {layout} text colors")
+            assert first[0] != first[2] and first[1] != first[3], first
+            desktop.click("Next Change")
+            wait(lambda: desktop.widget("Change 2 of 2"), "the next change")
+            wait(lambda: painted(unified) == first[2:] + first[:2], "the moved highlight")
+            desktop.click("Previous Change")
+            wait(lambda: painted(unified) == first, "the restored highlight")
+        desktop.key("ctrl+f")
+        desktop.field("Find in both files", "second")
+        wait(lambda: desktop.widget("1 matching line"), "the search result")
+        wait(lambda: painted(True) == first, "the selection after applying search highlights")
+        desktop.key("Escape")
+        wait(lambda: not desktop.widget("Find in both files"), "the dismissed search bar")
+        desktop.click("Modified at line 6")
+        wait(lambda: desktop.widget("Change 2 of 2"), "selection from the Changes sidebar")
+        desktop.click("Copy A to B")
+        wait(lambda: desktop.widget("Staged", kind="GtkLabel"), "the staged label in the Changes sidebar")
+        desktop.click("Text Edit Options")
+        desktop.click("Reset All Choices")
+        wait(lambda: not desktop.widget("Staged", kind="GtkLabel"), "the cleared staged label")
+        desktop.click("Modified at line 2")
+        wait(lambda: desktop.widget("Change 1 of 2"), "the first change selected from the sidebar")
         desktop.close()
         assert process.wait(12) == 0
 
@@ -440,6 +525,27 @@ def folder_clone(desktop):
 
     with desktop.launch(left.parent, right.parent) as process:
         original = snapshot(right)
+        desktop.field("Filter file names", "DELETE.TXT")
+        wait(lambda: desktop.widget("nested/delete.txt", kind="GtkLabel")
+             and not desktop.widget("nested/changed.bin", kind="GtkLabel"),
+             "the case-insensitive folder filter showing the relative path")
+        desktop.click("Filter file names", kind="GtkEntry")
+        desktop.key("ctrl+a")
+        desktop.key("BackSpace")
+        desktop.key("Return")
+        wait(lambda: desktop.widget("changed.bin", kind="GtkLabel"), "the expanded tree after clearing the filter")
+        desktop.click("Stage row copy A to B")
+        wait(lambda: desktop.widget("Apply 1 Staged Copies"), "the native row copy action")
+        desktop.click("Clear Staged Copies")
+        wait(lambda: not desktop.widget("Clear Staged Copies"), "the cleared row copy")
+        assert snapshot(right) == original
+        desktop.click("delete.txt", kind="GtkLabel")
+        desktop.click("File Actions")
+        desktop.click("Preview B")
+        wait(lambda: desktop.widget("review this deletion", kind="GtkLabel"), "the selectable text preview")
+        desktop.click("Close")
+        wait(lambda: not desktop.widget("review this deletion"), "the closed file preview")
+        desktop.click("Hide File Actions")
         review()
         wait(lambda: desktop.widget("Delete  delete.txt"), "the original destination deletion")
         desktop.click("Cancel")
@@ -493,6 +599,15 @@ def settings_navigation(desktop):
 
 
 def about(desktop):
+    def check_action_is_visible(window, *, max_height=None):
+        control = desktop.widget("Check for Updates")
+        if control is None:
+            return False
+        geometry = dict(line.split("=", 1) for line in run("xdotool", "getwindowgeometry", "--shell", window).splitlines())
+        height = int(geometry["HEIGHT"])
+        _, _, x, y = control
+        return (max_height is None or height <= max_height) and 0 < x < int(geometry["WIDTH"]) and 0 < y < height
+
     with desktop.launch("--welcome") as process:
         wait(lambda: desktop.widget("Help"), "the native Help menu")
         request = desktop.trigger.with_suffix(".menu")
@@ -504,6 +619,10 @@ def about(desktop):
         assert desktop.widget("GitHub Repository")
         about_window = run("xdotool", "getactivewindow")
         assert about_window != desktop.window
+        assert desktop.widget("File") is None and desktop.widget("Help") is None
+        assert desktop.widget("Restart hdiff") is None
+        run("xdotool", "windowsize", about_window, "350", "245")
+        wait(lambda: check_action_is_visible(about_window, max_height=245), "the update button in a short About window")
         run("wmctrl", "-ic", hex(int(about_window)))
         desktop.click("Settings")
         desktop.click("About")
@@ -512,6 +631,10 @@ def about(desktop):
         assert desktop.widget("Licence · GPL-3.0-only")
         assert desktop.widget("GitHub Repository")
         assert run("xdotool", "getactivewindow") == desktop.window
+        wait(lambda: desktop.widget("File") is None, "the hidden workspace menu on the About tab")
+        assert check_action_is_visible(desktop.window)
+        desktop.click("Done")
+        wait(lambda: desktop.widget("File"), "the restored workspace menu")
         desktop.close()
         assert process.wait(12) == 0
 
@@ -519,15 +642,19 @@ def about(desktop):
 def home_navigation(desktop):
     with desktop.launch("--text", "before\n", "after\n") as process:
         wait(lambda: desktop.widget("Change 1 of 1"), "the original comparison")
+        desktop.click("Find")
+        wait(lambda: desktop.widget("Find in both files", kind="GtkEntry"), "the comparison search field")
         desktop.click("Home")
         wait(lambda: desktop.widget("Open Example"), "Getting Started")
         assert desktop.widget("Articles") is None
+        assert desktop.widget("What’s New") is None
         desktop.click("Favorites")
         wait(lambda: desktop.widget("Mark a recent comparison as a favorite to keep it here."), "Favorites")
         desktop.click("Home")
         wait(lambda: desktop.widget("Open Example"), "Getting Started from Favorites")
         desktop.click("Text A | Text B")
         wait(lambda: desktop.widget("Change 1 of 1"), "the preserved comparison tab")
+        assert desktop.widget("Find in both files", kind="GtkEntry")
         desktop.close()
         assert process.wait(12) == 0
 
@@ -544,7 +671,8 @@ def main():
         wait(lambda: subprocess.run(["wmctrl", "-m"], capture_output=True).returncode == 0,
              "the Openbox window manager")
         cases = (merge, merge_write_failure, recovery, git_parent, reopen_recent, hdr_pixels, git_index,
-                 close_file_info, wrapped_search_info, folder_clone, settings_navigation, about, home_navigation)
+                 close_file_info, wrapped_search_info, resume_file_watch, change_highlight, folder_clone,
+                 settings_navigation, about, home_navigation)
         for test in cases:
             with TemporaryDirectory(dir=args.scratch, prefix=test.__name__ + "-") as directory:
                 test(Desktop(args.app.resolve(), Path(directory), args.scratch / "probe.so"))

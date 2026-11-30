@@ -4,7 +4,7 @@ import SwiftCrossUI
 struct WelcomeScreen: View {
     private enum Section: String, CaseIterable {
         case start = "Getting Started", recent = "Recents", favorites = "Favorites", repositories = "Repositories"
-        case integration = "Integration", whatsNew = "What’s New"
+        case integration = "Integration"
     }
 
     enum Mode: String, CaseIterable, Sendable {
@@ -53,7 +53,6 @@ struct WelcomeScreen: View {
                 case .repositories: repositoryList
                 case .integration:
                     ScrollView(.vertical) { LinuxIntegrationPanel(palette: palette).padding(16) }
-                case .whatsNew: whatsNew
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,12 +70,14 @@ struct WelcomeScreen: View {
         .onChange(of: incoming) { acceptIncoming() }
         .onChange(of: navigation) {
             guard let navigation else { return }
-            tour = nil
+            if tour != nil { tour = nil }
             switch navigation.destination {
-            case .home: section = .start
-            case .recent: section = .recent
+            case .home:
+                if section != .start { section = .start }
+            case .recent:
+                if section != .recent { section = .recent }
             case .new(let mode):
-                section = .start
+                if section != .start { section = .start }
                 select(mode)
             }
         }
@@ -235,17 +236,6 @@ struct WelcomeScreen: View {
                     }
                 }.padding(12)
             }.frame(maxHeight: .infinity)
-        }
-    }
-
-    private var whatsNew: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            WorkspaceHeading(title: "What’s New", detail: "hdiff on Linux", palette: palette) {}
-            Text("Continuous text review, staged edits, image registration, repository browsing, and merge recovery.")
-                .padding(.horizontal, 16)
-            Button("Open the Release Notes Example") { openSample(.text) }
-                .disabled(opening).padding(.horizontal, 16)
-            Spacer()
         }
     }
 

@@ -17,7 +17,7 @@ struct WelcomeView: View {
 
     private enum Section: String, CaseIterable {
         case recent = "Recents", favorites = "Favorites", repositories = "Repositories"
-        case start = "Getting Started", integration = "Integration", whatsNew = "What’s New"
+        case start = "Getting Started", integration = "Integration"
 
         var icon: String {
             switch self {
@@ -26,7 +26,6 @@ struct WelcomeView: View {
             case .favorites: "star"
             case .repositories: "point.3.connected.trianglepath.dotted"
             case .integration: "terminal"
-            case .whatsNew: "sparkle"
             }
         }
     }
@@ -159,15 +158,6 @@ struct WelcomeView: View {
                 row("Menu Bar Companion", symbol: "menubar.rectangle", subtitle: "Drop files or send the clipboard when hdiff is closed.")
                 row("AppleScript and Shortcuts", symbol: "applescript", subtitle: "Open comparisons from macOS automation.")
                 SettingsLink { Label("Open Settings", systemImage: "gearshape") }.buttonStyle(.bordered)
-            }
-        case .whatsNew:
-            VStack(alignment: .leading, spacing: 15) {
-                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                    Text("hdiff \(version)").font(.headline)
-                }
-                row("Native macOS workspace", symbol: "macwindow", subtitle: "Review comparisons without leaving the file shelf or source paths.")
-                row("Linked worktrees", symbol: Mode.git.icon, subtitle: "Compare working copies against a branch or each other.")
-                row("Image inspection", symbol: "viewfinder", subtitle: "Inspect pixel values, align revisions, and see differences.")
             }
         }
     }

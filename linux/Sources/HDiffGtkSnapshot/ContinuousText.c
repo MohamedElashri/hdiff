@@ -5,7 +5,6 @@ typedef struct Surface Surface;
 typedef struct {
     int change, first, last;
     uint32_t color;
-    gboolean selected;
 } Ribbon;
 typedef struct {
     Surface *surface;
@@ -35,6 +34,7 @@ struct Surface {
     uint32_t paper;
     guint pending_reveal;
     int reveal_anchor;
+    int selected_change;
     int (*select)(int, int, int, void *);
     void *selection_data;
     GDestroyNotify destroy_selection;
@@ -220,7 +220,7 @@ static void draw_ribbons(GtkDrawingArea *area, cairo_t *cr, int width, int heigh
         if (!v0 && !v1 && ((y0[0] < 0) == (y1[0] < 0))) continue;
         double middle = (x0 + x1) / 2;
         GdkRGBA fill = color(l->color);
-        fill.alpha = l->selected ? .90 : .55;
+        fill.alpha = l->change == surface->selected_change ? .90 : .55;
         gdk_cairo_set_source_rgba(cr, &fill);
         cairo_move_to(cr, x0, y0[0]);
         cairo_curve_to(cr, middle, y0[0], middle, y1[0], x1, y1[0]);
@@ -474,6 +474,7 @@ void *hdiff_text_new(int lanes) {
     Surface *surface = g_new0(Surface, 1);
     surface->widget = box;
     surface->count = CLAMP(lanes, 1, 3);
+    surface->selected_change = -1;
     GtkWidget *panes[3];
     g_object_set_data_full(G_OBJECT(box), "hdiff-surface", surface, free_surface);
     g_signal_connect(box, "map", G_CALLBACK(surface_mapped), surface);
@@ -800,36 +801,56 @@ void hdiff_text_set_draft(void *widget, int lane, int editing, const char *text)
         gtk_widget_grab_focus(GTK_WIDGET(pane->view));
 }
 
+static void recolor_rows(Pane *pane, int first, int end_row, uint32_t previous, uint32_t next) {
+    if (previous == next) return;
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(pane->view);
+    GtkTextIter start, end;
+    if (!gtk_text_buffer_get_iter_at_line(buffer, &start, first)) return;
+    if (!gtk_text_buffer_get_iter_at_line(buffer, &end, end_row)) gtk_text_buffer_get_end_iter(buffer, &end);
+    char key[24];
+    g_snprintf(key, sizeof(key), "0-%06x", previous);
+    GtkTextTag *old = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer), key);
+    if (old) gtk_text_buffer_remove_tag(buffer, old, &start, &end);
+    apply_color(buffer, &start, &end, next, 0);
+}
+
 void hdiff_text_restyle_row(void *widget, int lane, int row, uint32_t background, uint32_t flags) {
     Surface *surface = g_object_get_data(widget, "hdiff-surface");
     Pane *pane = &surface->pane[lane];
     if (row >= pane->count) return;
     HDiffTextLine *line = &pane->lines[row];
-    if (line->background != background) {
-        GtkTextBuffer *buffer = gtk_text_view_get_buffer(pane->view);
-        GtkTextIter start, end;
-        gtk_text_buffer_get_iter_at_line(buffer, &start, row);
-        end = start;
-        gtk_text_iter_forward_line(&end);
-        char key[24];
-        g_snprintf(key, sizeof(key), "0-%06x", line->background);
-        GtkTextTag *old = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer), key);
-        if (old) gtk_text_buffer_remove_tag(buffer, old, &start, &end);
-        apply_color(buffer, &start, &end, background, 0);
-        line->background = background;
-    }
+    recolor_rows(pane, row, row + 1, line->background, background);
+    line->background = background;
     line->flags = flags;
 }
 
-void hdiff_text_finish_restyle(void *widget, int lane) {
-    Surface *surface = g_object_get_data(widget, "hdiff-surface");
-    Pane *pane = &surface->pane[lane];
-    for (guint i = 0; i < pane->ribbons->len; i++) {
-        Ribbon *ribbon = &g_array_index(pane->ribbons, Ribbon, i);
-        ribbon->selected = !!(pane->lines[ribbon->first].flags & 64);
+static void color_change(Pane *pane, int change, gboolean selected) {
+    if (change < 0) return;
+    guint index = lower_ribbon(pane->ribbons, change, TRUE);
+    if (index == pane->ribbons->len) return;
+    const Ribbon *ribbon = &g_array_index(pane->ribbons, Ribbon, index);
+    if (ribbon->change != change) return;
+
+    // Unified rows can use both deletion and addition colors in the same change.
+    for (int row = ribbon->first; row <= ribbon->last;) {
+        uint32_t base = pane->lines[row].background, highlight = pane->lines[row].selected_background;
+        int next = row + 1;
+        while (next <= ribbon->last && pane->lines[next].background == base &&
+               pane->lines[next].selected_background == highlight) next++;
+        recolor_rows(pane, row, next, selected ? base : highlight, selected ? highlight : base);
+        row = next;
     }
+}
+
+void hdiff_text_select_change(void *widget, int change) {
+    Surface *surface = g_object_get_data(widget, "hdiff-surface");
+    if (surface->selected_change == change) return;
+    for (int i = 0; i < surface->count; i++) {
+        color_change(&surface->pane[i], surface->selected_change, FALSE);
+        color_change(&surface->pane[i], change, TRUE);
+    }
+    surface->selected_change = change;
     if (surface->ribbon_layer) gtk_widget_queue_draw(surface->ribbon_layer);
-    gtk_widget_queue_draw(pane->gutter);
 }
 
 void hdiff_text_set_pane(void *widget, int lane, const char *text,
@@ -847,7 +868,7 @@ void hdiff_text_set_pane(void *widget, int lane, const char *text,
         int end = row + 1;
         if (line->change >= 0) {
             while (end < count && lines[end].change == line->change) end++;
-            Ribbon ribbon = {line->change, row, end - 1, line->ribbon, !!(line->flags & 64)};
+            Ribbon ribbon = {line->change, row, end - 1, line->ribbon};
             g_array_append_val(pane->ribbons, ribbon);
         }
         row = end;
@@ -890,6 +911,7 @@ void hdiff_text_set_pane(void *widget, int lane, const char *text,
         gtk_text_buffer_get_iter_at_offset(buffer, &end, spans[i].to);
         apply_color(buffer, &start, &end, spans[i].color, spans[i].foreground ? 2 : 1);
     }
+    color_change(pane, surface->selected_change, TRUE);
     surface->syncing = 0;
     if (surface->align_blocks && !keep_spacing) {
         surface->needs_alignment = TRUE;

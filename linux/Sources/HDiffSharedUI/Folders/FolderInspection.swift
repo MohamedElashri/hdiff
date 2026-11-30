@@ -175,7 +175,7 @@ struct FolderInspectionPanel: View {
             }
             if let text = item.text {
                 ScrollView(.vertical) {
-                    DiffText(text: text).frame(maxWidth: .infinity, alignment: .leading)
+                    CodePreview(text: text).frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 116)
             }
             ForEach(item.media == nil ? [] : [item], id: \.id) { preview in

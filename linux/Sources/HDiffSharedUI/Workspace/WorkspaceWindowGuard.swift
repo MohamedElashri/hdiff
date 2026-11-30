@@ -12,6 +12,8 @@ final class WorkspaceWindowGuard: ObservableObject {
     var commandHandler: (@MainActor (WorkspaceMenu.Command) -> Void)?
     var incomingURL: (@MainActor (URL) -> Void)?
     var hasChangeset: (@MainActor (String) -> Bool)?
+    var checkpointForRestart: (@MainActor () throws -> Void)?
+    var viewCheckpoint: Task<Void, Never>?
     var tabBarFocus: Gtk.Widget?
     var nativeWindow: UnsafeMutablePointer<GtkWindow>? {
         window.map { UnsafeMutableRawPointer($0).assumingMemoryBound(to: GtkWindow.self) }
@@ -22,6 +24,9 @@ final class WorkspaceWindowGuard: ObservableObject {
         commandHandler = nil
         incomingURL = nil
         hasChangeset = nil
+        checkpointForRestart = nil
+        viewCheckpoint?.cancel()
+        viewCheckpoint = nil
         intercept = nil
     }
 

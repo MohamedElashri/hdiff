@@ -39,6 +39,8 @@ struct WindowKey {
 }
 
 enum WorkspaceMenu {
+    @MainActor private static var relaunchSignal: Pipe?
+
     enum Command {
         case new(WelcomeScreen.Mode), recent, comparison(WorkspaceShortcut.Action), detach, mergeWindows, about
     }
@@ -75,6 +77,30 @@ enum WorkspaceMenu {
         guard let data = g_object_get_data(window.assumingMemoryBound(to: GObject.self),
                                            "hdiff-workspace-key-handler") else { return nil }
         return Unmanaged<WorkspaceWindowGuard>.fromOpaque(data).takeUnretainedValue()
+    }
+
+    @MainActor
+    static func restart(using executable: URL) throws {
+        guard relaunchSignal == nil, let app = g_application_get_default(),
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw Core.Failure(message: "Couldn’t restart hdiff.")
+        }
+        var node = gtk_application_get_windows(UnsafeMutableRawPointer(app).assumingMemoryBound(to: GtkApplication.self))
+        while let window = node {
+            if let pointer = window.pointee.data { try windowGuard(pointer)?.checkpointForRestart?() }
+            node = window.pointee.next
+        }
+        // The helper starts the new app when this process closes its end of the pipe.
+        let signal = Pipe()
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", "cat >/dev/null && exec \"$1\"", "hdiff-restart", executable.path]
+        helper.standardInput = signal
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try helper.run()
+        relaunchSignal = signal
+        g_application_quit(app)
     }
 
     @MainActor

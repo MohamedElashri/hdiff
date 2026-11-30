@@ -470,6 +470,9 @@ final class HDiffApplicationDelegate: NSObject, NSApplicationDelegate {
     private var pendingFiles: [[String]] = []
     private var pendingURLs: [URL] = []
     private var quickAccess: QuickAccessItem?
+    private var restartBundle: URL?
+    private var restartFailure: Error?
+    private var relaunchSignal: Pipe?
     var launch: LaunchArguments?
     private var receivingWorkspace: Workspace? { comparisonWindows?.active ?? workspace }
 
@@ -547,16 +550,46 @@ final class HDiffApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard canQuit() else { return .terminateCancel }
+        if let restartBundle {
+            do {
+                // Keep the helper waiting until the old process has released its bundle and session.
+                let signal = Pipe()
+                let helper = Process()
+                helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+                helper.arguments = ["-c", "cat >/dev/null && exec /usr/bin/open \"$1\"", "hdiff-restart", restartBundle.path]
+                helper.standardInput = signal
+                helper.standardOutput = FileHandle.nullDevice
+                helper.standardError = FileHandle.nullDevice
+                try helper.run()
+                relaunchSignal = signal
+            } catch {
+                restartFailure = error
+                return .terminateCancel
+            }
+        }
+        return .terminateNow
+    }
+
+    func restart(at bundle: URL) throws {
+        restartBundle = bundle
+        restartFailure = nil
+        defer { restartBundle = nil; restartFailure = nil }
+        NSApp.terminate(nil)
+        if let restartFailure { throw restartFailure }
+    }
+
+    private func canQuit() -> Bool {
         let tabs = comparisonWindows?.all.flatMap(\.tabs) ?? workspace?.tabs ?? []
         guard tabs.contains(where: { $0.hasUnsavedWork || $0.copying || $0.savingTextEdits }) else {
-            return .terminateNow
+            return true
         }
-        if tabs.contains(where: { $0.copying || $0.savingTextEdits }) { return .terminateCancel }
+        if tabs.contains(where: { $0.copying || $0.savingTextEdits }) { return false }
         if WorkspacePersistence.restoresSessions() {
             let unsaved = tabs.filter(\.hasUnsavedWork)
             if unsaved.allSatisfy({ $0.textChoices.isEmpty && WorkspacePersistence.canRecoverMerge($0) }) {
-                if let windows = comparisonWindows, WorkspacePersistence.saveWindows(windows) { return .terminateNow }
-                if comparisonWindows == nil, let workspace, WorkspacePersistence.save(workspace) { return .terminateNow }
+                if let windows = comparisonWindows, WorkspacePersistence.saveWindows(windows) { return true }
+                if comparisonWindows == nil, let workspace, WorkspacePersistence.save(workspace) { return true }
             }
         }
         let alert = NSAlert()
@@ -564,7 +597,7 @@ final class HDiffApplicationDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = "Unsaved comparison and merge changes will be discarded."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit")
-        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func applicationWillTerminate(_ notification: Notification) {

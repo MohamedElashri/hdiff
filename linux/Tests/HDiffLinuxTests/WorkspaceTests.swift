@@ -3,6 +3,19 @@ import XCTest
 @testable import HDiffSharedUI
 
 final class WorkspaceTests: XCTestCase {
+    func testPathOutlineKeepsFoldersWithTheirDescendants() {
+        let outline = PathOutline(["src-tools/a", "src/z", "src/core/parser.swift", "src", "tests/file"], path: { $0 })
+        XCTAssertEqual(outline.entries.map(\.row), ["src", "src/core/parser.swift", "src/z", "src-tools/a", "tests/file"])
+        XCTAssertEqual(outline.entries[1].parents, ["src", "src/core"])
+        XCTAssertTrue(outline.entries[0].parents.isEmpty)
+    }
+
+    func testLineEndingsCountMixedASCIISeparatorsInUnicodeText() {
+        XCTAssertEqual(InspectedText.endings("雪\r\r\n👩‍💻\n\u{0301}\r"), "LF (1), CRLF (1), CR (2)")
+        XCTAssertEqual(InspectedText.endings("\n\r\n\r\n"), "LF (1), CRLF (2)")
+        XCTAssertEqual(InspectedText.endings("雪\u{0085}\u{2028}"), "None")
+    }
+
     func testInputGroupingPreservesEncounterOrderAndKeepsMissingImagePeer() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

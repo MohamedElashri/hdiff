@@ -207,8 +207,8 @@ struct MergeScreen: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            workspace(width: max(workspaceWidth, Double(geometry.size.width)))
+        AllocatedGeometry { size in
+            workspace(width: max(workspaceWidth, size.width))
         }
         .frame(minWidth: 880, minHeight: 460)
         .onChange(of: layout) { updateDirty() }
@@ -273,7 +273,7 @@ struct MergeScreen: View {
                 surface(projection.pages.flatMap { $0 }, width: width)
             }
             if let notice { WorkspaceNotice(message: notice, palette: palette) { self.notice = nil } }
-            if jumpingToConflict { conflictPicker }
+            if jumpingToConflict { conflictPicker(width: width) }
             if moreChoices, let part { choiceBar(part) }
             if showingBase { baseBar }
             if let basePreview {
@@ -456,18 +456,23 @@ struct MergeScreen: View {
         }
     }
 
-    private var conflictPicker: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(document.parts.enumerated()), id: \.element.index) { index, item in
-                    Button("\(changeName) \(index + 1) · \(choices[item.index]?.title ?? "Unresolved")") {
-                        select(item.index)
-                        reveal(item, in: projection)
-                        jumpingToConflict = false
-                    }
-                }
-            }.padding(6)
-        }.frame(height: min(180, Double(document.parts.count) * 32 + 12))
+    private struct ConflictEntry: Identifiable {
+        let index: Int
+        let id: Int
+    }
+
+    private func conflictPicker(width: Double) -> some View {
+        let entries = document.parts.enumerated().map { ConflictEntry(index: $0.offset, id: $0.element.index) }
+        return WorkspaceRows(rows: entries, width: max(0, width - 12), palette: palette, rowHeight: 32,
+                             reveal: part?.index) { entry, _ in
+            Button("\(changeName) \(entry.index + 1) · \(choices[entry.id]?.title ?? "Unresolved")") {
+                select(entry.id)
+                reveal(part, in: projection)
+                jumpingToConflict = false
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: min(180, Double(entries.count) * 32))
+        .padding(6)
     }
 
     private func choiceBar(_ part: MergeDocument.Part) -> some View {

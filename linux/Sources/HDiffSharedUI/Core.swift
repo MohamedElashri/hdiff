@@ -195,12 +195,40 @@ struct FolderRow: Codable, Identifiable, Sendable {
     }
 }
 
+/// A scan has one hierarchy ordering, independent of UI filtering and expansion.
+struct PathOutline<Row: Sendable>: Sendable {
+    struct Entry: Sendable {
+        let row: Row
+        let parents: [String]
+    }
+
+    let revision = UUID()
+    let entries: [Entry]
+
+    init(_ rows: [Row], path: (Row) -> String) {
+        entries = rows.map { row in
+            (row, path(row).split(separator: "/"))
+        }.sorted {
+            $0.1.lexicographicallyPrecedes($1.1)
+        }.map { row, components in
+            var parents: [String] = []
+            for component in components.dropLast() {
+                parents.append(parents.last.map { $0 + "/" + component } ?? String(component))
+            }
+            return Entry(row: row, parents: parents)
+        }
+    }
+}
+
 struct FolderSnapshot: Sendable {
     let roots: [String]
     let rows: [FolderRow]
     let rules: [FolderIgnoreRule]
     let hideHidden: Bool
     let skipAbove: UInt64?
+    let outline: PathOutline<FolderRow>
+    let changeCount: Int
+    let files: FileSnapshot
 
     private struct Scan: Decodable {
         let roots: [String]
@@ -220,7 +248,15 @@ struct FolderSnapshot: Sendable {
             }
         }
         let scan: Scan = try Core.call("folders", fields)
-        return Self(roots: scan.roots, rows: scan.rows, rules: rules, hideHidden: hideHidden, skipAbove: skipAbove)
+        let watchPaths = scan.roots.enumerated().flatMap { side, root in
+            [root] + scan.rows.compactMap { row -> String? in
+                guard (side == 0 ? row.left : row.right) != nil else { return nil }
+                return root + "/" + row.path
+            }
+        }
+        return Self(roots: scan.roots, rows: scan.rows, rules: rules, hideHidden: hideHidden, skipAbove: skipAbove,
+                    outline: PathOutline(scan.rows, path: \.path), changeCount: scan.rows.count(where: { $0.kind != .same }),
+                    files: FileSnapshot(paths: watchPaths))
     }
 
     struct Copy: Encodable, Sendable {
@@ -305,6 +341,7 @@ struct RepositorySnapshot: Decodable, Sendable {
     let reference: RepositoryReference
     let rows: [GitRow]
     let metadataRoots: [String]
+    let outline: PathOutline<GitRow>
 
     private enum Key: String, CodingKey { case rows, metadataRoots }
 
@@ -312,6 +349,7 @@ struct RepositorySnapshot: Decodable, Sendable {
         reference = try RepositoryReference(from: decoder)
         let values = try decoder.container(keyedBy: Key.self)
         rows = try values.decode([GitRow].self, forKey: .rows)
+        outline = PathOutline(rows, path: \.id)
         metadataRoots = try values.decodeIfPresent([String].self, forKey: .metadataRoots) ?? []
     }
 

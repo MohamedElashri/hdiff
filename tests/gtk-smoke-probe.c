@@ -15,12 +15,38 @@ static void describe_second_paragraph(GtkTextView *view, GString *rows) {
     g_string_append_printf(rows, "GtkTextView\tSecond paragraph\t%d\t%d\n", highlighted, top);
 }
 
+static void describe_paragraph_colors(GtkTextView *view, GString *rows) {
+    GtkTextIter start;
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(view);
+    gtk_text_buffer_get_start_iter(buffer, &start);
+    for (int line = 0; line < 16 && !gtk_text_iter_is_end(&start); line++) {
+        GtkTextIter end = start;
+        if (!gtk_text_iter_ends_line(&end)) gtk_text_iter_forward_to_line_end(&end);
+        g_autoptr(GSList) tags = gtk_text_iter_get_tags(&start);
+        unsigned rgb = 0;
+        for (GSList *tag = tags; tag; tag = tag->next) {
+            g_autoptr(GdkRGBA) background = NULL;
+            g_object_get(tag->data, "paragraph-background-rgba", &background, NULL);
+            if (background)
+                rgb = ((unsigned)(background->red * 255 + .5) << 16) |
+                      ((unsigned)(background->green * 255 + .5) << 8) |
+                       (unsigned)(background->blue * 255 + .5);
+        }
+        g_autofree char *line_text = gtk_text_iter_get_text(&start, &end);
+        g_autofree char *name = g_strescape(line_text, NULL);
+        g_string_append_printf(rows, "GtkTextView\tParagraph: %s\t%d\t%u\n", name, line, rgb);
+        if (!gtk_text_iter_forward_line(&start)) break;
+    }
+}
+
 /* Test-only widget inspection. The smoke runner gives each app a private directory. */
 static void describe(GtkWidget *widget, GtkWidget *window, GString *rows) {
     if (!gtk_widget_get_mapped(widget))
         return;
     if (GTK_IS_TEXT_VIEW(widget) && g_getenv("HDIFF_SMOKE_TEXT_LAYOUT"))
         describe_second_paragraph(GTK_TEXT_VIEW(widget), rows);
+    if (GTK_IS_TEXT_VIEW(widget) && g_getenv("HDIFF_SMOKE_CHANGE_COLORS"))
+        describe_paragraph_colors(GTK_TEXT_VIEW(widget), rows);
 
     const char *label = NULL;
     if (GTK_IS_LABEL(widget))

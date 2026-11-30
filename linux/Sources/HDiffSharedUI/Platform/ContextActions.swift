@@ -18,6 +18,10 @@ extension View {
     }
 
     func contextActions(_ actions: [ContextAction]) -> some View {
+        contextActions { actions }
+    }
+
+    func contextActions(_ actions: @escaping @MainActor @Sendable () -> [ContextAction]) -> some View {
         ContextActionAnchor(content: self, actions: actions)
     }
 
@@ -34,8 +38,19 @@ extension View {
     }
 }
 
-private final class ModifierClickHandler: ObservableObject {
+final class ModifierClickHandler: ObservableObject {
     var action: (@MainActor @Sendable () -> Bool)?
+
+    func attach(to widget: UnsafeMutableRawPointer, doubleClick: Bool) {
+        hdiff_modifier_click(widget, doubleClick ? 1 : 0, { data in
+            guard let data else { return 0 }
+            return MainActor.assumeIsolated {
+                Unmanaged<ModifierClickHandler>.fromOpaque(data).takeUnretainedValue().action?() == true ? 1 : 0
+            }
+        }, Unmanaged.passRetained(self).toOpaque(), { data in
+            if let data { Unmanaged<ModifierClickHandler>.fromOpaque(data).release() }
+        })
+    }
 }
 
 private struct ModifierClickAnchor<Content: View>: View {
@@ -46,39 +61,35 @@ private struct ModifierClickAnchor<Content: View>: View {
 
     var body: some View {
         content.inspect(.onCreate) { widget in
-            hdiff_modifier_click(UnsafeMutableRawPointer(widget.widgetPointer), doubleClick ? 1 : 0, { data in
-                guard let data else { return 0 }
-                return MainActor.assumeIsolated {
-                    Unmanaged<ModifierClickHandler>.fromOpaque(data).takeUnretainedValue().action?() == true ? 1 : 0
-                }
-            }, Unmanaged.passRetained(handler).toOpaque(), { data in
-                if let data { Unmanaged<ModifierClickHandler>.fromOpaque(data).release() }
-            })
+            handler.attach(to: UnsafeMutableRawPointer(widget.widgetPointer), doubleClick: doubleClick)
         }.inspect(.beforeUpdate) { _ in handler.action = action }
     }
 }
 
 private struct ContextActionAnchor<Content: View>: View {
     let content: Content
-    let actions: [ContextAction]
+    let actions: @MainActor @Sendable () -> [ContextAction]
     @State private var anchor = NativeContextAnchor()
 
     var body: some View {
         content.inspect(.onCreate) { widget in
-            anchor.widget = UnsafeMutableRawPointer(widget.widgetPointer)
-            hdiff_context_click(anchor.widget, showNativeContext,
-                                Unmanaged.passRetained(anchor).toOpaque(), releaseNativeContext)
+            anchor.attach(to: UnsafeMutableRawPointer(widget.widgetPointer))
         }.inspect(.beforeUpdate) { _ in anchor.actions = actions }
     }
 }
 
-private final class NativeContextAnchor: ObservableObject {
-    var widget: UnsafeMutableRawPointer?
-    var actions: [ContextAction] = []
+final class NativeContextAnchor: ObservableObject {
+    private var widget: UnsafeMutableRawPointer?
+    var actions: (@MainActor @Sendable () -> [ContextAction])?
+
+    func attach(to widget: UnsafeMutableRawPointer) {
+        self.widget = widget
+        hdiff_context_click(widget, showNativeContext, Unmanaged.passRetained(self).toOpaque(), releaseNativeContext)
+    }
 
     @MainActor
     func show(_ x: Double, _ y: Double) {
-        if let widget { _ = presentContextActions(actions, on: widget, x: x, y: y) }
+        if let widget, let actions { _ = presentContextActions(actions(), on: widget, x: x, y: y) }
     }
 }
 

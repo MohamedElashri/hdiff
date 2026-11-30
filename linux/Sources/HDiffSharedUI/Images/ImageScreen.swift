@@ -239,7 +239,7 @@ struct ImageScreen: View {
             }
             }
         }
-        .task(id: preloadRequest) { await preloadNeighbors() }
+        .taskWhilePageVisible(id: preloadRequest) { await preloadNeighbors() }
         .onFileChanges(watching && appearance.refreshOnChanges ? document.files : nil) { load(document.pair) }
         .onAppear {
             if !compact && !inline { showingShelf = tabOptions?.wrappedValue.shelfVisible ?? false }
@@ -287,7 +287,7 @@ struct ImageScreen: View {
             pointer.handle = nil
             samplingTask?.cancel()
         }
-        .task(id: active && blink && layout == .oneUp ? blinkInterval : nil) {
+        .taskWhilePageVisible(id: active && blink && layout == .oneUp ? blinkInterval : nil) {
             guard active, blink, layout == .oneUp, let blinkInterval else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(blinkInterval.rawValue)) } catch { return }
@@ -811,14 +811,13 @@ struct ImageScreen: View {
         Task { @MainActor in
             defer { if request == id { request = nil } }
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try ImageDocument.details(pair, adjustment: next, absolute: mode == .difference ? absolute : nil,
-                                              color: mode == .difference ? rgb : nil,
-                                              render: render, renderLinear: renderLinear)
+                let (result, raster, rendered) = try await Task.detached(priority: .userInitiated) {
+                    let result = try ImageDocument.details(pair, adjustment: next, absolute: mode == .difference ? absolute : nil,
+                                                           color: mode == .difference ? rgb : nil,
+                                                           render: render, renderLinear: renderLinear)
+                    return (result, try result.mask.map(Raster.init), try result.rendered?.map { try $0.map(Raster.init) })
                 }.value
                 guard request == id, document.revision == revision else { return }
-                let raster = try result.mask.map(Raster.init)
-                let rendered = try result.rendered?.map { try $0.map(Raster.init) }
                 if renderLinear {
                     guard let linear = result.linearRendered, linear.count == 2 else {
                         throw Core.Failure(message: "The engine did not return two HDR textures.")
