@@ -45,6 +45,8 @@ struct Surface {
     gboolean needs_alignment;
     int line_spacing;
     guint pending_alignment;
+    int measured_rows;
+    int *alignment_spacing;
     guint pending_layout;
     int layout_width;
     int layout_starts[3];
@@ -303,6 +305,7 @@ static void free_surface(gpointer data) {
     if (surface->destroy_draft) surface->destroy_draft(surface->draft_data);
     if (surface->destroy_context) surface->destroy_context(surface->context_data);
     if (surface->destroy_layout) surface->destroy_layout(surface->layout_data);
+    g_free(surface->alignment_spacing);
     g_free(surface);
 }
 
@@ -373,6 +376,10 @@ static void pane_resized(GtkDrawingArea *area, int width, int height, Pane *pane
 }
 
 static void viewport_changed(GtkAdjustment *adjustment, gpointer data) {
+    schedule_alignment(data);
+}
+
+static void surface_mapped(GtkWidget *widget, gpointer data) {
     schedule_alignment(data);
 }
 
@@ -469,6 +476,7 @@ void *hdiff_text_new(int lanes) {
     surface->count = CLAMP(lanes, 1, 3);
     GtkWidget *panes[3];
     g_object_set_data_full(G_OBJECT(box), "hdiff-surface", surface, free_surface);
+    g_signal_connect(box, "map", G_CALLBACK(surface_mapped), surface);
     for (int i = 0; i < surface->count; i++) {
         Pane *pane = &surface->pane[i];
         pane->surface = surface;
@@ -557,24 +565,66 @@ static int text_width(Pane *pane) {
     return rect.width - gtk_text_view_get_left_margin(pane->view) - gtk_text_view_get_right_margin(pane->view);
 }
 
+static gboolean finish_alignment(Surface *surface) {
+    g_clear_pointer(&surface->alignment_spacing, g_free);
+    surface->pending_alignment = 0;
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean measure_alignment(Surface *surface, GtkTextBuffer **buffers, int rows) {
+    GtkTextIter starts[3];
+    for (int i = 0; i < surface->count; i++)
+        gtk_text_buffer_get_iter_at_line(buffers[i], &starts[i], surface->measured_rows);
+
+    // Character rectangles exclude below-line padding, so existing alignment can
+    // stay in place while GTK measures a new pass between input and redraws.
+    gint64 deadline = g_get_monotonic_time() + 8000;
+    do {
+        int row = surface->measured_rows++;
+        int height[3], tallest = 0;
+        for (int i = 0; i < surface->count; i++) {
+            GtkTextIter end = starts[i];
+            if (!gtk_text_iter_ends_line(&end)) gtk_text_iter_forward_to_line_end(&end);
+            GtkTextView *view = surface->pane[i].view;
+            GdkRectangle first, last;
+            gtk_text_view_get_iter_location(view, &starts[i], &first);
+            gtk_text_view_get_iter_location(view, &end, &last);
+            height[i] = last.y - first.y + last.height;
+            tallest = MAX(tallest, height[i]);
+            gtk_text_iter_forward_line(&starts[i]);
+        }
+        for (int i = 0; i < surface->count; i++)
+            surface->alignment_spacing[(size_t)i * rows + row] = height[i] < tallest
+                ? tallest - height[i] + surface->line_spacing : 0;
+    } while (surface->measured_rows < rows && g_get_monotonic_time() < deadline);
+    return surface->measured_rows == rows;
+}
+
 static gboolean align_after_layout(gpointer data) {
     Surface *surface = g_object_get_data(data, "hdiff-surface");
-    surface->pending_alignment = 0;
+    if (!gtk_widget_get_mapped(surface->widget)) {
+        surface->needs_alignment |= surface->alignment_spacing != NULL;
+        return finish_alignment(surface);
+    }
     gboolean enabled = surface->align_blocks && surface->count > 1;
     gboolean changed = surface->needs_alignment;
     int rows = surface->pane[0].count;
     for (int i = 0; i < surface->count; i++) {
         Pane *pane = &surface->pane[i];
         int width = text_width(pane);
-        if (surface->align_blocks && width <= 0) return G_SOURCE_REMOVE;
+        if (surface->align_blocks && width <= 0) {
+            surface->needs_alignment = TRUE;
+            return finish_alignment(surface);
+        }
         changed |= width != pane->width;
         pane->width = width;
         enabled &= pane->count == rows;
     }
-    if (!changed) return G_SOURCE_REMOVE;
+    if (!changed && !surface->alignment_spacing) return finish_alignment(surface);
+    if (changed) g_clear_pointer(&surface->alignment_spacing, g_free);
     surface->needs_alignment = FALSE;
-    surface->syncing = 1;
     if (!enabled) {
+        surface->syncing = 1;
         for (int i = 0; i < surface->count; i++) {
             Pane *pane = &surface->pane[i];
             if (!pane->row_spacing) continue;
@@ -589,38 +639,21 @@ static gboolean align_after_layout(gpointer data) {
             g_clear_pointer(&pane->row_spacing, g_free);
         }
     } else if (rows > 0) {
-        GtkTextIter starts[3];
         GtkTextBuffer *buffers[3];
-        g_autofree int *new_spacing = g_new(int, (size_t)rows * surface->count);
+        for (int i = 0; i < surface->count; i++) buffers[i] = gtk_text_view_get_buffer(surface->pane[i].view);
+        if (!surface->alignment_spacing) {
+            surface->alignment_spacing = g_new(int, (size_t)rows * surface->count);
+            surface->measured_rows = 0;
+        }
+        surface->syncing = 1;
+        if (!measure_alignment(surface, buffers, rows)) {
+            surface->syncing = 0;
+            return G_SOURCE_CONTINUE;
+        }
         for (int i = 0; i < surface->count; i++) {
             Pane *pane = &surface->pane[i];
-            buffers[i] = gtk_text_view_get_buffer(pane->view);
-            gtk_text_buffer_get_start_iter(buffers[i], &starts[i]);
             if (!pane->row_spacing) pane->row_spacing = g_new0(int, rows);
-        }
-
-        // Measure the text while the layout is stable. Below-line padding lies
-        // outside the character rectangles and does not affect their difference.
-        for (int row = 0; row < rows; row++) {
-            int height[3], tallest = 0;
-            for (int i = 0; i < surface->count; i++) {
-                GtkTextIter end = starts[i];
-                if (!gtk_text_iter_ends_line(&end)) gtk_text_iter_forward_to_line_end(&end);
-                GtkTextView *view = surface->pane[i].view;
-                GdkRectangle first, last;
-                gtk_text_view_get_iter_location(view, &starts[i], &first);
-                gtk_text_view_get_iter_location(view, &end, &last);
-                height[i] = last.y - first.y + last.height;
-                tallest = MAX(tallest, height[i]);
-                gtk_text_iter_forward_line(&starts[i]);
-            }
-            for (int i = 0; i < surface->count; i++)
-                new_spacing[(size_t)i * rows + row] = height[i] < tallest
-                    ? tallest - height[i] + surface->line_spacing : 0;
-        }
-        for (int i = 0; i < surface->count; i++) {
-            Pane *pane = &surface->pane[i];
-            const int *spacing = new_spacing + (size_t)i * rows;
+            const int *spacing = surface->alignment_spacing + (size_t)i * rows;
             for (int row = 0; row < rows;) {
                 int previous = pane->row_spacing[row], pixels = spacing[row], next = row + 1;
                 if (previous == pixels) {
@@ -650,13 +683,20 @@ static gboolean align_after_layout(gpointer data) {
     surface->syncing = 0;
     for (int i = 0; i < surface->count; i++) gtk_widget_queue_draw(surface->pane[i].gutter);
     if (surface->ribbon_layer) gtk_widget_queue_draw(surface->ribbon_layer);
+    return finish_alignment(surface);
+}
+
+static gboolean begin_alignment(gpointer data) {
+    Surface *surface = g_object_get_data(data, "hdiff-surface");
+    surface->pending_alignment = g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, align_after_layout,
+                                                 g_object_ref(surface->widget), g_object_unref);
     return G_SOURCE_REMOVE;
 }
 
 static void schedule_alignment(Surface *surface) {
     if (!surface->align_blocks && !surface->needs_alignment) return;
     if (!surface->pending_alignment)
-        surface->pending_alignment = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, 60, align_after_layout,
+        surface->pending_alignment = g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, 60, begin_alignment,
                                                        g_object_ref(surface->widget), g_object_unref);
 }
 
@@ -705,8 +745,8 @@ void hdiff_text_editor_enabled(void *widget, int enabled) {
     if (menu) g_object_unref(menu);
 }
 
-static void apply_color(GtkTextBuffer *buffer, int from, int to, uint32_t rgb, int kind) {
-    if (from >= to) return;
+static void apply_color(GtkTextBuffer *buffer, const GtkTextIter *start, const GtkTextIter *end, uint32_t rgb, int kind) {
+    if (gtk_text_iter_compare(start, end) >= 0) return;
     char key[24];
     g_snprintf(key, sizeof(key), "%d-%06x", kind, rgb);
     GtkTextTag *tag = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer), key);
@@ -715,11 +755,17 @@ static void apply_color(GtkTextBuffer *buffer, int from, int to, uint32_t rgb, i
         const char *property = kind == 0 ? "paragraph-background-rgba" :
                                kind == 1 ? "background-rgba" : "foreground-rgba";
         tag = gtk_text_buffer_create_tag(buffer, key, property, &value, NULL);
+        g_object_set_data(G_OBJECT(tag), "hdiff-color-tag", GINT_TO_POINTER(1));
     }
+    gtk_text_buffer_apply_tag(buffer, tag, start, end);
+}
+
+static void remove_color_tag(GtkTextTag *tag, gpointer data) {
+    if (!g_object_get_data(G_OBJECT(tag), "hdiff-color-tag")) return;
+    GtkTextBuffer *buffer = data;
     GtkTextIter start, end;
-    gtk_text_buffer_get_iter_at_offset(buffer, &start, from);
-    gtk_text_buffer_get_iter_at_offset(buffer, &end, to);
-    gtk_text_buffer_apply_tag(buffer, tag, &start, &end);
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    gtk_text_buffer_remove_tag(buffer, tag, &start, &end);
 }
 
 void hdiff_text_on_draft(void *widget, void (*changed)(const char *, void *), void *data, void (*destroy)(void *)) {
@@ -769,7 +815,7 @@ void hdiff_text_restyle_row(void *widget, int lane, int row, uint32_t background
         g_snprintf(key, sizeof(key), "0-%06x", line->background);
         GtkTextTag *old = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer), key);
         if (old) gtk_text_buffer_remove_tag(buffer, old, &start, &end);
-        apply_color(buffer, gtk_text_iter_get_offset(&start), gtk_text_iter_get_offset(&end), background, 0);
+        apply_color(buffer, &start, &end, background, 0);
         line->background = background;
     }
     line->flags = flags;
@@ -791,8 +837,8 @@ void hdiff_text_set_pane(void *widget, int lane, const char *text,
     Surface *surface = g_object_get_data(widget, "hdiff-surface");
     if (!surface || lane >= surface->count) return;
     Pane *pane = &surface->pane[lane];
+    gboolean same_count = pane->count == count;
     g_free(pane->lines);
-    g_clear_pointer(&pane->row_spacing, g_free);
     pane->lines = count ? g_memdup2(lines, sizeof(*lines) * count) : NULL;
     pane->count = count;
     g_array_set_size(pane->ribbons, 0);
@@ -810,27 +856,42 @@ void hdiff_text_set_pane(void *widget, int lane, const char *text,
     GtkTextBuffer *buffer = gtk_text_view_get_buffer(pane->view);
     GtkTextIter first, last;
     gtk_text_buffer_get_bounds(buffer, &first, &last);
-    char *previous = gtk_text_buffer_get_text(buffer, &first, &last, TRUE);
+    g_autofree char *previous = gtk_text_buffer_get_text(buffer, &first, &last, TRUE);
+    gboolean same_text = strcmp(previous, text) == 0;
+    gboolean keep_spacing = same_text && same_count && !pane->draft;
     surface->syncing = 1;
-    if (strcmp(previous, text) == 0) {
+    if (keep_spacing) {
+        // Search and syntax only change paint. Preserve paragraph padding.
+        gtk_text_tag_table_foreach(gtk_text_buffer_get_tag_table(buffer), remove_color_tag, buffer);
+    } else if (same_text) {
         gtk_text_buffer_remove_all_tags(buffer, &first, &last);
     } else {
         if (pane->draft) gtk_text_buffer_begin_irreversible_action(buffer);
         gtk_text_buffer_set_text(buffer, text, -1);
         if (pane->draft) gtk_text_buffer_end_irreversible_action(buffer);
     }
-    g_free(previous);
-    for (int row = 0; row < count; row++) {
+    if (!keep_spacing) g_clear_pointer(&pane->row_spacing, g_free);
+    // One tag per run avoids repeatedly invalidating the text view's layout
+    // for consecutive rows that share a background.
+    for (int row = 0; row < count;) {
+        uint32_t background = lines[row].background;
+        int next = row + 1;
+        while (next < count && lines[next].background == background) next++;
         GtkTextIter start, end;
-        gtk_text_buffer_get_iter_at_line(buffer, &start, row);
-        end = start;
-        gtk_text_iter_forward_line(&end);
-        apply_color(buffer, gtk_text_iter_get_offset(&start), gtk_text_iter_get_offset(&end), lines[row].background, 0);
+        if (!gtk_text_buffer_get_iter_at_line(buffer, &start, row)) break;
+        if (!gtk_text_buffer_get_iter_at_line(buffer, &end, next))
+            gtk_text_buffer_get_end_iter(buffer, &end);
+        apply_color(buffer, &start, &end, background, 0);
+        row = next;
     }
-    for (int i = 0; i < span_count; i++)
-        apply_color(buffer, spans[i].from, spans[i].to, spans[i].color, spans[i].foreground ? 2 : 1);
+    for (int i = 0; i < span_count; i++) {
+        GtkTextIter start, end;
+        gtk_text_buffer_get_iter_at_offset(buffer, &start, spans[i].from);
+        gtk_text_buffer_get_iter_at_offset(buffer, &end, spans[i].to);
+        apply_color(buffer, &start, &end, spans[i].color, spans[i].foreground ? 2 : 1);
+    }
     surface->syncing = 0;
-    if (surface->align_blocks) {
+    if (surface->align_blocks && !keep_spacing) {
         surface->needs_alignment = TRUE;
         schedule_alignment(surface);
     }

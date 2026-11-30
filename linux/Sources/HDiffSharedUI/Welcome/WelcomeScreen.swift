@@ -32,8 +32,10 @@ struct WelcomeScreen: View {
     @State private var second = ""
     @State private var base = ""
     @State private var notice: String?
-    @State private var opening = false
+    @State private var openingTask: Task<Void, Never>?
     @State private var readStartupClipboard = false
+
+    private var opening: Bool { openingTask != nil }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -62,6 +64,7 @@ struct WelcomeScreen: View {
                 pasteIntake()
             }
         }
+        .onDisappear { openingTask?.cancel() }
         .onChange(of: incoming) { acceptIncoming() }
         .onChange(of: navigation) {
             guard let navigation else { return }
@@ -136,7 +139,7 @@ struct WelcomeScreen: View {
             HStack {
                 Button("Open Example") {
                     openSample(.text)
-                }
+                }.disabled(opening)
                 Button("Take the Tour") { tour = .text }
                 Button(opening ? "Opening…" : (mode == .merge ? "Review Merge" : "Compare")) { start() }
                     .disabled(opening || (mode == .paste ? (first.isEmpty && second.isEmpty) :
@@ -161,7 +164,7 @@ struct WelcomeScreen: View {
             }.padding(.horizontal, 16)
             Text(sample.description).padding(.horizontal, 16)
             HStack(spacing: 8) {
-                Button("Open Sample") { openSample(sample) }
+                Button("Open Sample") { openSample(sample) }.disabled(opening)
                 if let index = WelcomeSample.allCases.firstIndex(of: sample) {
                     if index > 0 { Button("Previous") { tour = WelcomeSample.allCases[index - 1] } }
                     if index + 1 < WelcomeSample.allCases.count { Button("Next") { tour = WelcomeSample.allCases[index + 1] } }
@@ -193,10 +196,7 @@ struct WelcomeScreen: View {
                                     .font(.system(size: 11)).foregroundColor(palette.muted).lineLimit(1)
                             }
                             Spacer(minLength: 5)
-                            Button("Open") {
-                                do { open(try .open(recent.paths[0], recent.paths[1])) }
-                                catch { notice = error.localizedDescription }
-                            }
+                            Button("Open") { openRecent(recent) }.disabled(opening)
                             Button(recent.favorite ? "Remove Favorite" : "Add Favorite") { library.toggleFavorite(recent) }
                             Button("Remove") { library.recents.removeAll { $0.id == recent.id } }
                         }.padding(8).background(palette.card)
@@ -209,7 +209,7 @@ struct WelcomeScreen: View {
     private var repositoryList: some View {
         VStack(spacing: 0) {
             WorkspaceHeading(title: "Repositories", detail: "\(library.repositories.count) saved", palette: palette) {
-                PathPickerButton(title: "Add Repository", directories: true, onPick: { addRepository($0, open: false) }) {
+                PathPickerButton(enabled: !opening, title: "Add Repository", directories: true, onPick: { addRepository($0, open: false) }) {
                     Text("Add Repository…").padding(5)
                 }
             }
@@ -223,7 +223,7 @@ struct WelcomeScreen: View {
                                 Text(root).font(.system(size: 11)).foregroundColor(palette.muted).lineLimit(1)
                             }
                             Spacer(minLength: 5)
-                            Button("Open") { addRepository(root, open: true) }
+                            Button("Open") { addRepository(root, open: true) }.disabled(opening)
                             Button("Remove") { library.repositories.removeAll { $0 == root } }
                         }.padding(8).background(palette.card)
                     }
@@ -237,7 +237,8 @@ struct WelcomeScreen: View {
             WorkspaceHeading(title: "What’s New", detail: "hdiff on Linux", palette: palette) {}
             Text("Continuous text review, staged edits, image registration, repository browsing, and merge recovery.")
                 .padding(.horizontal, 16)
-            Button("Open the Release Notes Example") { openSample(.text) }.padding(.horizontal, 16)
+            Button("Open the Release Notes Example") { openSample(.text) }
+                .disabled(opening).padding(.horizontal, 16)
             Spacer()
         }
     }
@@ -263,17 +264,23 @@ struct WelcomeScreen: View {
     }
 
     private func addRepository(_ path: String, open shouldOpen: Bool) {
-        do {
-            let snapshot = try RepositorySnapshot.compare(path)
+        prepare({ try RepositorySnapshot.compare(path) }) { snapshot in
             library.remember(repository: snapshot.reference.root)
             if shouldOpen { open(.git(snapshot, "HEAD", "Working Copy")) }
-            notice = nil
-        } catch { notice = error.localizedDescription }
+        }
+    }
+
+    private func openRecent(_ recent: ComparisonLibrary.Recent) {
+        guard recent.paths.count == 2 else {
+            notice = "This recent comparison does not have two paths."
+            return
+        }
+        let a = recent.paths[0], b = recent.paths[1]
+        prepare({ try WorkspaceContent.open(a, b) }, then: open)
     }
 
     private func openSample(_ sample: WelcomeSample) {
-        do { open(try sample.open()) }
-        catch { notice = error.localizedDescription }
+        prepare({ try sample.open() }, then: open)
     }
 
     private func pathField(_ label: String, path: Binding<String>, directories: Bool) -> some View {
@@ -331,26 +338,33 @@ struct WelcomeScreen: View {
     }
 
     private func start() {
-        guard !opening else { return }
-        opening = true
         let mode = mode, first = first, second = second, base = base
-        Task { @MainActor in
-            defer { opening = false }
+        prepare({
+            switch mode {
+            case .files: try .open(first, second)
+            case .folders: .folders(try .compare([first, second]))
+            case .git: .git(try .compare(first), "HEAD", "Working Copy")
+            case .paste: try .compare(.inputs(.text("Pasted Text A", first), .text("Pasted Text B", second)))
+            case .merge:
+                try .merge(MergeSources(a: .file(first), base: base.isEmpty ? nil : .file(base),
+                                       b: .file(second), output: nil))
+            }
+        }, then: open)
+    }
+
+    private func prepare<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value,
+                                          then finish: @escaping @MainActor (Value) -> Void) {
+        guard !opening else { return }
+        notice = nil
+        openingTask = Task { @MainActor in
+            defer { openingTask = nil }
             do {
-                let content: WorkspaceContent = try await Task.detached(priority: .userInitiated) {
-                    switch mode {
-                    case .files: try .open(first, second)
-                    case .folders: .folders(try .compare([first, second]))
-                    case .git: .git(try .compare(first), "HEAD", "Working Copy")
-                    case .paste: try .compare(.inputs(.text("Pasted Text A", first), .text("Pasted Text B", second)))
-                    case .merge:
-                        try .merge(MergeSources(a: .file(first), base: base.isEmpty ? nil : .file(base),
-                                               b: .file(second), output: nil))
-                    }
-                }.value
-                notice = nil
-                open(content)
-            } catch { notice = error.localizedDescription }
+                let result = try await Task.detached(priority: .userInitiated, operation: work).value
+                guard !Task.isCancelled else { return }
+                finish(result)
+            } catch {
+                if !Task.isCancelled { notice = error.localizedDescription }
+            }
         }
     }
 }

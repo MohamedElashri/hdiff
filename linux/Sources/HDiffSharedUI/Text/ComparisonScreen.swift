@@ -5,7 +5,73 @@ import GtkBackend
 import SwiftCrossUI
 
 struct ComparisonScreen: View {
+    private struct FindRequest: Equatable, Sendable {
+        let revision: UUID
+        let edits: [Int: MergeDocument.Choice]
+        let query: String
+        let scope: SearchScope
+    }
+
+    private struct FindResult: Sendable {
+        let request: FindRequest
+        var matches: [Int] = []
+        var highlights: [[Int: [DiffDocument.ByteRange]]] = [[:], [:]]
+
+        init?(request: FindRequest, rows: [DiffDocument.Row]) {
+            self.request = request
+            let sides = [0, 1].filter { request.scope.includes($0) }
+            for (rowIndex, row) in rows.enumerated() {
+                if Task.isCancelled { return nil }
+                var found = false
+                for side in sides {
+                    guard let line = side == 0 ? row.left : row.right else { continue }
+                    let text = line.text
+                    var start = text.startIndex
+                    var offset = 0
+                    var ranges: [DiffDocument.ByteRange] = []
+                    while start < text.endIndex,
+                          let match = text.range(of: request.query, options: .caseInsensitive, range: start..<text.endIndex),
+                          !match.isEmpty {
+                        if Task.isCancelled { return nil }
+                        found = true
+                        // The native pane paints the line without its terminator.
+                        if match.upperBound == text.endIndex && line.hasLineEnding { break }
+                        let from = offset + text[start..<match.lowerBound].utf8.count
+                        offset = from + text[match].utf8.count
+                        ranges.append(.init(start: from, end: offset))
+                        start = match.upperBound
+                    }
+                    if !ranges.isEmpty {
+                        highlights[side][line.index] = ranges
+                    }
+                }
+                if found { matches.append(rowIndex) }
+            }
+        }
+    }
+
+    private struct LaneInputs: Equatable {
+        let revision: UUID
+        let edits: [Int: MergeDocument.Choice]
+        let layout: TextLayout
+        let collapsed: Bool
+        let expanded: Set<Int>
+        let palette: ComparisonPalette
+        let change: Int?
+        let query: String
+        let scope: SearchScope
+        let syntax: TextSyntaxJob?
+        let whitespace: WhitespaceVisibility
+    }
+
+    // Kept across layout passes. Updating it does not invalidate the view.
+    private final class LaneCache: ObservableObject {
+        var inputs: LaneInputs?
+        var lanes: [[ContinuousLine]] = []
+    }
+
     @State private var paneGeometry: TextPaneGeometry?
+    @State private var laneCache = LaneCache()
     @State private var document: DiffDocument
     @State private var layout = TextLayout.blocks
     @State private var showShelf = true
@@ -33,6 +99,7 @@ struct ComparisonScreen: View {
     @State private var exporting = false
     @State private var readerMode = false
     @State private var query = ""
+    @State private var findResult: FindResult?
     @State private var showFind = false
     @State private var searchScope = SearchScope.both
     @State private var whitespace = WhitespaceVisibility.hidden
@@ -53,6 +120,7 @@ struct ComparisonScreen: View {
     @State private var edits: TextEdits
     @State private var stagedPreview: [DiffDocument.Row]?
     @State private var savingEdits = false
+    @State private var reloading = false
     @State private var pendingRefresh = false
     @State private var findFocusRequest = 0
     @State private var findFocus = FindFocus()
@@ -145,7 +213,14 @@ struct ComparisonScreen: View {
     }
     private var change: Int? { selectedChange ?? (document.changes.isEmpty ? nil : 0) }
     private var visibleRows: [DiffDocument.Row] { stagedPreview ?? document.rows }
-    private var canChangeInputs: Bool { edits.choices.isEmpty && !savingEdits }
+    private var findRequest: FindRequest? {
+        query.isEmpty ? nil : FindRequest(revision: document.revision, edits: edits.choices, query: query, scope: searchScope)
+    }
+    private var currentFind: FindResult? {
+        guard let findResult, findResult.request == findRequest else { return nil }
+        return findResult
+    }
+    private var canChangeInputs: Bool { edits.choices.isEmpty && !savingEdits && !reloading }
 
     private var writableSides: [Bool] {
         guard !processing.isActive, document.textStamps.count == 2, document.textPaths.count == 2 else {
@@ -158,6 +233,7 @@ struct ComparisonScreen: View {
 
     var body: some View {
         let requestedJob = active ? syntaxJob : nil
+        let requestedFind = findRequest
         Group {
             if editingFilters {
                 TextFilterEditor(filters: customFilters, palette: palette, cancel: { editingFilters = false }) { updated in
@@ -181,6 +257,7 @@ struct ComparisonScreen: View {
         .onAppear { checkpoint(document.pair, options) }
         .inspectWindow { reportWindow.pointer = UnsafeMutableRawPointer($0.widgetPointer) }
         .onFileChanges(active && appearance.refreshOnChanges ? document.files : nil) { await refreshFiles() }
+        .task(id: requestedFind) { await search(requestedFind) }
         .task(id: requestedJob) { await loadSyntax(requestedJob) }
         .task(id: showSyntax) { if showSyntax { await loadSyntaxCatalog() } }
         .frame(minWidth: inline ? 320 : 720, minHeight: inline ? 280 : 460)
@@ -196,7 +273,8 @@ struct ComparisonScreen: View {
         let numberWidth = max(25, ceil(Double(digitCount * appearance.fontSize) * 0.65) + 3)
         let presentation = DiffPresentation(
             layout: layout, canvasWidth: canvasWidth, leftWidth: splitWidth, centerWidth: centerWidth,
-            palette: palette, lineNumbers: lineNumbers && !readerMode, change: change, query: showFind ? query : "",
+            palette: palette, lineNumbers: lineNumbers && !readerMode, change: change,
+            query: showFind ? currentFind?.request.query ?? "" : "",
             searchScope: searchScope, coloring: coloring, appearance: appearance, numberWidth: numberWidth,
             whitespace: whitespace
         )
@@ -246,8 +324,10 @@ struct ComparisonScreen: View {
             if showExport {
                 VStack(spacing: 4) {
                     HStack(spacing: 7) {
-                        Button("Copy Patch to Clipboard") { exportPatch(copy: true) }.disabled(processing.changesText || !canChangeInputs)
-                        Button("Save Patch File…") { exportPatch(copy: false) }.disabled(processing.changesText || !canChangeInputs)
+                        Button("Copy Patch to Clipboard") { exportPatch(copy: true) }
+                            .disabled(exporting || processing.changesText || !canChangeInputs)
+                        Button("Save Patch File…") { exportPatch(copy: false) }
+                            .disabled(exporting || processing.changesText || !canChangeInputs)
                         Spacer(minLength: 0)
                         ForEach(WhitespaceVisibility.allCases, id: \.self) { visibility in
                             Button(visibility.rawValue) { whitespace = visibility }.disabled(whitespace == visibility)
@@ -330,6 +410,10 @@ struct ComparisonScreen: View {
                     .foregroundColor(palette.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if reloading {
+                ProgressView()
+                Text("Updating Comparison…").font(.system(size: 11)).foregroundColor(palette.muted)
+            }
             ControlPill(palette: palette) {
                 ForEach(TextLayout.allCases, id: \.self) { mode in
                     ChromeButton(title: mode.rawValue, icon: mode.icon, palette: palette, active: mode == layout) {
@@ -461,7 +545,16 @@ struct ComparisonScreen: View {
     }
 
     private func surfaceContent(_ presentation: DiffPresentation) -> ContinuousTextContent {
-        var content = ContinuousTextContent(lanes: continuousLanes(presentation), appearance: appearance, wrap: wrap,
+        let inputs = LaneInputs(revision: document.revision, edits: edits.choices, layout: layout, collapsed: collapse,
+                                expanded: expandedFolds, palette: presentation.palette, change: presentation.change,
+                                query: presentation.query, scope: presentation.searchScope,
+                                syntax: presentation.coloring == nil ? nil : syntaxResponse?.job,
+                                whitespace: presentation.whitespace)
+        if laneCache.inputs != inputs {
+            laneCache.lanes = continuousLanes(presentation)
+            laneCache.inputs = inputs
+        }
+        var content = ContinuousTextContent(lanes: laneCache.lanes, appearance: appearance, wrap: wrap,
                                             numbers: presentation.lineNumbers, palette: palette, jump: scrollRevision,
                                             anchor: firstRow, alignedBlocks: layout == .blocks)
         content.labels = layout == .unified ? ["Unified comparison"] : displayNames.enumerated().map { "\($0.offset == 0 ? "A" : "B"): \($0.element)" }
@@ -470,7 +563,8 @@ struct ComparisonScreen: View {
     }
 
     private var findBar: some View {
-        let hits = matches
+        let result = currentFind
+        let hits = result?.matches ?? []
         return HStack(spacing: 7) {
             ChromeIcon.find.outline(palette.muted)
             TextField("Find in both files", text: $query)
@@ -488,7 +582,7 @@ struct ComparisonScreen: View {
                 }
                 .buttonStyle(.plain)
             }
-            Text("\(hits.count) matching line\(hits.count == 1 ? "" : "s")")
+            Text(!query.isEmpty && result == nil ? "Searching…" : "\(hits.count) matching line\(hits.count == 1 ? "" : "s")")
                 .font(.system(size: 11))
                 .foregroundColor(palette.muted)
             ChromeButton(title: "Previous Match", icon: .up, palette: palette, enabled: !hits.isEmpty) {
@@ -570,7 +664,7 @@ struct ComparisonScreen: View {
     }
 
     private func canStage(_ choice: MergeDocument.Choice) -> Bool {
-        guard !savingEdits, let change, document.changes.indices.contains(change) else { return false }
+        guard !savingEdits, !reloading, let change, document.changes.indices.contains(change) else { return false }
         let sides = writableSides
         switch choice {
         case .a: return sides[1]
@@ -581,7 +675,7 @@ struct ComparisonScreen: View {
     }
 
     private func stage(_ choice: MergeDocument.Choice?) {
-        guard !savingEdits, let change, choice.map(canStage) ?? true else { return }
+        guard !savingEdits, !reloading, let change, choice.map(canStage) ?? true else { return }
         var next = edits.choices
         next[change] = next[change] == choice ? nil : choice
         updateEdits(next)
@@ -593,7 +687,7 @@ struct ComparisonScreen: View {
     }
 
     private func undoEdits(redo: Bool) {
-        guard !savingEdits, let snapshot = edits.step(redo: redo, selection: change) else { return }
+        guard !savingEdits, !reloading, let snapshot = edits.step(redo: redo, selection: change) else { return }
         refreshStagedPreview()
         if let selection = snapshot.selection { selectChange(selection) }
     }
@@ -651,7 +745,7 @@ struct ComparisonScreen: View {
         case .undo: undoEdits(redo: false)
         case .redo: undoEdits(redo: true)
         case .find: showFind = true; findFocusRequest += 1
-        case let .findStep(direction): find(by: direction, in: matches)
+        case let .findStep(direction): find(by: direction, in: currentFind?.matches ?? [])
         case let .change(direction): selectChange((change ?? 0) + direction)
         case let .layout(index):
             if TextLayout.allCases.indices.contains(index) { layout = TextLayout.allCases[index]; scrollRevision += 1 }
@@ -726,14 +820,13 @@ struct ComparisonScreen: View {
         }
     }
 
-    private var matches: [Int] {
-        guard !query.isEmpty else { return [] }
+    private func search(_ request: FindRequest?) async {
+        guard let request else { findResult = nil; return }
+        do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
         let rows = visibleRows
-        return rows.indices.filter { index in
-            let row = rows[index]
-            return (searchScope.includes(0) && row.left?.text.range(of: query, options: .caseInsensitive) != nil) ||
-                (searchScope.includes(1) && row.right?.text.range(of: query, options: .caseInsensitive) != nil)
-        }
+        let job = Task.detached(priority: .userInitiated) { FindResult(request: request, rows: rows) }
+        let result = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+        if !Task.isCancelled { findResult = result }
     }
 
     private func find(by direction: Int, in hits: [Int]) {
@@ -767,27 +860,34 @@ struct ComparisonScreen: View {
     }
 
     private func load(_ pair: ComparisonPair, processing next: TextProcessing? = nil) {
+        guard !reloading else { return }
         guard canChangeInputs else {
             notice = "Save or reset the staged changes before updating this comparison."
             return
         }
-        do {
-            let settings = next ?? processing
-            let refreshed = try DiffDocument.compare(pair, processing: settings)
-            if let previous = document.pair.sources, let inputs = refreshed.pair.sources, previous != inputs {
-                shelfItems = ShelfItem.including(previous + inputs, in: shelfItems)
+        let settings = next ?? processing
+        reloading = true
+        notice = nil
+        Task { @MainActor in
+            do {
+                let refreshed = try await Task.detached(priority: .userInitiated) {
+                    try DiffDocument.compare(pair, processing: settings)
+                }.value
+                if let previous = document.pair.sources, let inputs = refreshed.pair.sources, previous != inputs {
+                    shelfItems = ShelfItem.including(previous + inputs, in: shelfItems)
+                }
+                document = refreshed
+                expandedFolds = []
+                processing = settings
+                edits = TextEdits()
+                selectedChange = nil
+                selectedMatch = nil
+                move(to: 0)
+            } catch {
+                notice = error.localizedDescription
             }
-            document = refreshed
-            expandedFolds = []
-            processing = settings
-            edits = TextEdits()
-            pendingRefresh = false
-            selectedChange = nil
-            selectedMatch = nil
-            notice = nil
-            move(to: 0)
-        } catch {
-            notice = error.localizedDescription
+            reloading = false
+            if pendingRefresh { await refreshFiles() }
         }
     }
 
@@ -849,23 +949,27 @@ struct ComparisonScreen: View {
     }
 
     private func exportPatch(copy: Bool) {
-        struct Patch: Decodable { let text: String }
-        do {
-            let patch: Patch = try Core.call("patch", ["pair": document.pair])
-            if copy {
-                copyText(patch.text)
-                notice = "Patch copied to clipboard"
-            } else {
-                Task { @MainActor in
-                    if let url = await chooseFileSaveDestination(title: "Save Patch File", defaultFileName: "comparison.patch") {
-                        do {
-                            try Core.save(patch.text, to: url.path)
-                            notice = "Saved \(url.path)"
-                        } catch { notice = error.localizedDescription }
-                    }
+        struct Patch: Decodable, Sendable { let text: String }
+        guard !exporting else { return }
+        let pair = document.pair
+        exporting = true
+        Task { @MainActor in
+            defer { exporting = false }
+            do {
+                let patch = try await Task.detached(priority: .userInitiated) { () throws -> Patch in
+                    try Core.call("patch", ["pair": pair])
+                }.value
+                if copy {
+                    copyText(patch.text)
+                    notice = "Patch copied to clipboard"
+                } else if let url = await chooseFileSaveDestination(title: "Save Patch File", defaultFileName: "comparison.patch") {
+                    try await Task.detached(priority: .userInitiated) {
+                        try Core.save(patch.text, to: url.path)
+                    }.value
+                    notice = "Saved \(url.path)"
                 }
-            }
-        } catch { notice = error.localizedDescription }
+            } catch { notice = error.localizedDescription }
+        }
     }
 
     private func displayRows(_ rows: [DiffDocument.Row]) -> [DisplayRow] {
@@ -902,6 +1006,8 @@ struct ComparisonScreen: View {
 
     private func continuousLanes(_ presentation: DiffPresentation) -> [[ContinuousLine]] {
         let rows = visibleRows
+        let highlights = presentation.query.isEmpty ? nil : currentFind?.highlights
+        let palette = presentation.palette
         let unified = layout == .unified
         var lanes: [[ContinuousLine]] = unified ? [[]] : [[], []]
         for item in displayRows(rows) {
@@ -915,8 +1021,10 @@ struct ComparisonScreen: View {
                 for index in lanes.indices { lanes[index].append(placeholder) }
             } else if unified, first.kind == .same {
                 let side = presentation.searchScope == .b && !presentation.query.isEmpty ? 1 : 0
-                lanes[0].append(continuousLine(side == 0 ? first.left : first.right, side: side, kind: .same,
-                                              anchor: anchor, selected: false, presentation: presentation))
+                let line = side == 0 ? first.left : first.right
+                lanes[0].append(continuousLine(line, side: side, kind: .same, anchor: anchor, selected: false,
+                                              highlights: line.flatMap { highlights?[side][$0.index] } ?? [],
+                                              presentation: presentation))
             } else {
                 for side in 0...1 {
                     let lines = rows[item.range].compactMap { side == 0 ? $0.left : $0.right }
@@ -928,7 +1036,8 @@ struct ComparisonScreen: View {
                     }
                     for (index, line) in lines.enumerated() {
                         lanes[lane].append(continuousLine(line, side: side, kind: kind, anchor: unified ? anchor : anchor + index,
-                                                         selected: selected, change: first.change, presentation: presentation))
+                                                         selected: selected, change: first.change,
+                                                         highlights: highlights?[side][line.index] ?? [], presentation: presentation))
                     }
                 }
             }
@@ -937,26 +1046,17 @@ struct ComparisonScreen: View {
     }
 
     private func continuousLine(_ line: DiffDocument.Row.Line?, side: Int, kind: DiffDocument.Row.Kind,
-                                anchor: Int, selected: Bool, change: Int? = nil, presentation: DiffPresentation) -> ContinuousLine {
+                                anchor: Int, selected: Bool, change: Int? = nil, highlights: [DiffDocument.ByteRange] = [],
+                                presentation: DiffPresentation) -> ContinuousLine {
         let text = line?.displayText ?? ""
+        let palette = presentation.palette
         var spans = line?.emphasis.map { ContinuousLine.Span(range: $0, color: palette.emphasis(kind)) } ?? []
         if let line, let coloring = presentation.coloring {
             spans += coloring.foregrounds(side: side, line: line, text: text).map {
                 ContinuousLine.Span(range: $0.range, color: $0.rgb, foreground: true)
             }
         }
-        if !presentation.query.isEmpty, presentation.searchScope.includes(side) {
-            var start = text.startIndex
-            while start < text.endIndex,
-                  let match = text.range(of: presentation.query, options: .caseInsensitive, range: start..<text.endIndex),
-                  !match.isEmpty {
-                spans.append(ContinuousLine.Span(
-                    range: .init(start: text[..<match.lowerBound].utf8.count, end: text[..<match.upperBound].utf8.count),
-                    color: palette.dark ? 0x77602d : 0xffe28a
-                ))
-                start = match.upperBound
-            }
-        }
+        spans += highlights.map { .init(range: $0, color: palette.dark ? 0x77602d : 0xffe28a) }
         let markers = presentation.whitespace == .all || (presentation.whitespace == .changes && kind != .same)
         return ContinuousLine(text: text, anchor: anchor, number: line.map { $0.index + 1 } ?? 0,
                               background: palette.fillRGB(kind, selected: selected), gutter: palette.gutterRGB(kind),

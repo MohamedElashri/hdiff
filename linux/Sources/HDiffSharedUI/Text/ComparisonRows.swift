@@ -22,7 +22,7 @@ struct DisplayRow: Identifiable {
     var id: Int { range.lowerBound }
 }
 
-enum SearchScope: String, CaseIterable {
+enum SearchScope: String, CaseIterable, Sendable {
     case both = "Both", a = "A", b = "B"
 
     func includes(_ side: Int) -> Bool { self == .both || (side == 0 ? self == .a : self == .b) }

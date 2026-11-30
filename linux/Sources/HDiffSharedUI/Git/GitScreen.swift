@@ -20,6 +20,7 @@ struct GitScreen: View {
     @State private var preview: WorkspaceContent?
     @State private var previewRequest: UUID?
     @State private var refreshRequest: UUID?
+    @State private var updatingIndex = false
     @State private var browsing = false
     @State private var browsingChangeset = false
     @State private var showingHistory = false
@@ -136,10 +137,11 @@ struct GitScreen: View {
         let repo = snapshot.reference
         let working = repo.workingCopyRoot(side: 0) != nil || repo.workingCopyRoot(side: 1) != nil
         let index = repo.resolvedA == "Git Index" || repo.resolvedB == "Git Index"
-        return active && !reviewLocked && liveUpdates && !browsing && refreshRequest == nil && (working || index) ? appliedRevision : nil
+        return active && !comparisonLocked && liveUpdates && !browsing && refreshRequest == nil && (working || index) ? appliedRevision : nil
     }
 
     private var reviewLocked: Bool { tabOptions?.wrappedValue.inlineText?.options.staged != nil }
+    private var comparisonLocked: Bool { reviewLocked || updatingIndex }
 
     private func watch(_ request: RevisionRequest) async {
         let initial = snapshot
@@ -169,15 +171,14 @@ struct GitScreen: View {
 
     private var changes: some View {
         VStack(spacing: 0) {
-            WorkspaceHeading(title: pathName(snapshot.reference.root),
-                             detail: refreshRequest == nil ? "\(snapshot.rows.count) changed files" : "Reading Git Changes…", palette: palette) {
+            WorkspaceHeading(title: pathName(snapshot.reference.root), detail: statusDetail, palette: palette) {
                 PathPickerButton(title: "Open Git Repository", directories: true,
                                  onPick: { refresh(root: $0) }) {
                     Text("Open Repository").padding(5)
                 }
-                .disabled(reviewLocked)
-                Button("Browse Repository") { browsingChangeset = false; browsing = true }.disabled(reviewLocked)
-                Button("Changeset Commits") { browsingChangeset = true; browsing = true }.disabled(reviewLocked)
+                .disabled(comparisonLocked)
+                Button("Browse Repository") { browsingChangeset = false; browsing = true }.disabled(comparisonLocked)
+                Button("Changeset Commits") { browsingChangeset = true; browsing = true }.disabled(comparisonLocked)
                 Button(showingHistory ? "Hide File History" : "File History") {
                     if showingHistory { showingHistory = false; historyRequest = nil } else { loadHistory() }
                 }
@@ -188,9 +189,11 @@ struct GitScreen: View {
             HStack(spacing: 8) {
                 SideBadge(side: 0, palette: palette)
                 TextField("Commit or branch", text: $a).frame(width: 150)
+                    .disabled(updatingIndex)
                 SideBadge(side: 1, palette: palette)
                 TextField("Working Copy", text: $b).frame(width: 150)
-                Button("Compare") { refresh(root: snapshot.reference.root) }.disabled(reviewLocked)
+                    .disabled(updatingIndex)
+                Button("Compare") { refresh(root: snapshot.reference.root) }.disabled(comparisonLocked)
                 Spacer(minLength: 4)
                 Picker(of: ChangeFilter.allCases, selection: $filterKind).frame(width: 119)
                 TextField("Filter file names", text: $filter).frame(width: 175)
@@ -216,7 +219,7 @@ struct GitScreen: View {
                                width: width - (showingFileList ? fileListWidth + ResizeGrip.thickness : 0)
                                             - (showingHistory ? historyWidth + ResizeGrip.thickness : 0),
                                palette: palette, open: open,
-                               inline: selected.map { InlineReview(key: $0.id, actions: reviewActions) })
+                               inline: updatingIndex ? nil : selected.map { InlineReview(key: $0.id, actions: reviewActions) })
                 if showingHistory {
                     ResizeGrip { historyWidth = min(290, max(155, historyWidth - $0)) }
                     historyPanel.frame(width: historyWidth)
@@ -242,13 +245,19 @@ struct GitScreen: View {
                             guard let selected else { return }
                             updateIndex(selected, stage: stage)
                         }
-                        .disabled(selected == nil || reviewLocked)
+                        .disabled(selected == nil || comparisonLocked || refreshRequest != nil)
                         .help(stage ? "Stage the complete working-copy change for this file." : "Remove this file’s staged changes from the index.")
                     }
                 }
                 .padding(6)
             }
         }
+    }
+
+    private var statusDetail: String {
+        if updatingIndex { return "Updating Git Index…" }
+        if refreshRequest != nil { return "Reading Git Changes…" }
+        return "\(snapshot.rows.count) changed files"
     }
 
     private var indexAction: Bool? {
@@ -352,7 +361,7 @@ struct GitScreen: View {
     }
 
     private func refresh(root: String, keepSelection: String? = nil) {
-        guard !reviewLocked else { return }
+        guard !comparisonLocked else { return }
         let request = UUID()
         refreshRequest = request
         let left = a.isEmpty ? "HEAD" : a
@@ -389,18 +398,32 @@ struct GitScreen: View {
     }
 
     private func updateIndex(_ row: GitRow, stage: Bool) {
+        guard !comparisonLocked, refreshRequest == nil else { return }
         let root = snapshot.reference.root
-        do {
-            let _: Core.Empty = try Core.call("git_update_index", ["root": root, "row": row, "stage": stage])
-            // Reopen the index view the action came from even if the revision fields contain edits.
-            a = stage ? "Git Index" : "HEAD"
-            b = stage ? "Working Copy" : "Git Index"
-            clearSelection()
-            refresh(root: root)
-        } catch { notice = error.localizedDescription }
+        updatingIndex = true
+        reviewActions.saving(true)
+        notice = nil
+        Task { @MainActor in
+            defer { reviewActions.saving(false) }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    let _: Core.Empty = try Core.call("git_update_index", ["root": root, "row": row, "stage": stage])
+                }.value
+                updatingIndex = false
+                // Reopen the index view the action came from even if the revision fields contain edits.
+                a = stage ? "Git Index" : "HEAD"
+                b = stage ? "Working Copy" : "Git Index"
+                clearSelection()
+                refresh(root: root)
+            } catch {
+                updatingIndex = false
+                notice = error.localizedDescription
+            }
+        }
     }
 
     private func select(_ row: GitRow, refreshHistory: Bool = true) {
+        guard !updatingIndex else { return }
         if reviewLocked, let selected {
             if selected.id != row.id { notice = "Save or reset the staged choices before selecting another file." }
             return
