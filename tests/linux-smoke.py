@@ -6,8 +6,11 @@ from pathlib import Path
 from sys import stderr
 from tempfile import TemporaryDirectory
 import codecs
+import errno
 import json
 import os
+import plistlib
+import shutil
 import subprocess
 import time
 
@@ -224,6 +227,64 @@ def git_parent(desktop):
         assert process.wait(12) == 0
 
 
+def reopen_recent(desktop):
+    a, b = (desktop.root / name for name in ("a.txt", "b.txt"))
+    a.write_text("same\nbefore\n")
+    b.write_text("same\nafter\n")
+    with desktop.launch("--no-recovery", a, b) as process:
+        wait(lambda: desktop.widget("1 Change"), "the initial comparison")
+        desktop.click("Text Options and Export")
+        desktop.click("Copy Patch to Clipboard")
+        wait(lambda: desktop.widget("Patch copied to clipboard"), "patch export completion")
+        desktop.close()
+        assert process.wait(12) == 0
+
+    for config in (desktop.root / "config").glob("*.plist"):
+        settings = plistlib.loads(config.read_bytes())
+        if "linuxComparisonLibrary" in settings:
+            library = json.loads(settings["linuxComparisonLibrary"])
+            library["recents"].append({"paths": [str(a)], "favorite": True})
+            settings["linuxComparisonLibrary"] = json.dumps(library)
+            config.write_bytes(plistlib.dumps(settings))
+            break
+    else:
+        raise AssertionError("Comparison library preferences missing")
+
+    # Keep the input read pending until the welcome screen handles another click.
+    a.unlink()
+    os.mkfifo(a)
+    with desktop.launch("--no-recovery", "--welcome") as process:
+        desktop.click("Favorites")
+        desktop.click("Open")
+        wait(lambda: desktop.widget("This recent comparison does not have two paths."), "the malformed recent error")
+        desktop.click("Remove")
+        desktop.click("Recents")
+        desktop.click("Open")
+        desktop.click("Favorites")
+        wait(lambda: desktop.widget("Mark a recent comparison as a favorite to keep it here."),
+             "the Favorites view while a recent comparison opens")
+
+        def write_input():
+            try:
+                fd = os.open(a, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as error:
+                if error.errno != errno.ENXIO:
+                    raise
+                return False
+            with os.fdopen(fd, "w") as source:
+                source.write("same\nbefore\n")
+            return True
+
+        wait(write_input, "the recent comparison waiting for input")
+        wait(lambda: desktop.widget("1 Change"), "the reopened comparison")
+        desktop.click("Unified")
+        wait(lambda: desktop.widget("Find"), "the text comparison toolbar")
+        desktop.click("Find")
+        wait(lambda: desktop.widget("Find in both files"), "Find in the reopened comparison")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
 def hdr_pixels(desktop):
     fixture = FIXTURES / "iso-hdr-base.avif"
     with desktop.launch(fixture, fixture) as process:
@@ -239,6 +300,194 @@ def hdr_pixels(desktop):
         wait(lambda: desktop.widget("#CFCFCFFF"), "the authored SDR pixel")
         desktop.click("Difference")
         wait(lambda: desktop.widget("0 of 512 pixels changed"), "the identical HDR difference mask")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def git_index(desktop):
+    desktop.init_repo()
+    path = desktop.repo / "tracked.txt"
+    before, after = b"before\r\n", b"working copy\r\n"
+    path.write_bytes(before)
+    desktop.commit("Initial fixture")
+    path.write_bytes(after)
+
+    def index_bytes():
+        return subprocess.check_output(["git", "-C", desktop.repo, "show", ":tracked.txt"], timeout=5)
+
+    commands = desktop.root / "commands"
+    commands.mkdir()
+    git = commands / "git"
+    git.write_text("""#!/bin/sh
+if [ "$3" = add ]; then
+    if [ -f "$HDIFF_INDEX_GATE/fail" ]; then
+        echo 'Fixture refused to stage this file.' >&2
+        exit 1
+    fi
+    touch "$HDIFF_INDEX_GATE/entered"
+    remaining=200
+    until [ -f "$HDIFF_INDEX_GATE/allow" ]; do
+        remaining=$((remaining - 1))
+        [ "$remaining" -gt 0 ] || exit 1
+        sleep .05
+    done
+fi
+exec "$HDIFF_REAL_GIT" "$@"
+""")
+    git.chmod(0o700)
+    real_git = shutil.which("git")
+    assert real_git is not None
+    desktop.environment.update(PATH=str(commands) + os.pathsep + os.environ["PATH"],
+                               HDIFF_REAL_GIT=real_git, HDIFF_INDEX_GATE=str(desktop.root))
+    fail = desktop.root / "fail"
+    fail.touch()
+    with desktop.launch("--git", desktop.repo, "Git Index", "Working Copy") as process:
+        desktop.click("Stage Selected File")
+        wait(lambda: desktop.widget("Fixture refused to stage this file."), "the staging failure")
+        assert index_bytes() == before and path.read_bytes() == after
+        fail.unlink()
+
+        desktop.click("Stage Selected File")
+        try:
+            wait((desktop.root / "entered").exists, "the staging subprocess")
+            desktop.click("Tree")
+            wait(lambda: desktop.widget("Expand All"), "tree controls while staging")
+            assert index_bytes() == before and path.read_bytes() == after
+        finally:
+            (desktop.root / "allow").touch()
+        wait(lambda: index_bytes() == after, "staged bytes")
+        assert path.read_bytes() == after
+        wait(lambda: desktop.widget("0 changed files"), "the refreshed working-copy comparison")
+
+        desktop.field("Commit or branch", "HEAD")
+        desktop.field("Working Copy", "Git Index")
+        desktop.click("Compare")
+        desktop.click("tracked.txt", kind="GtkLabel")
+        desktop.click("Unstage Selected File")
+        wait(lambda: index_bytes() == before, "unstaged bytes")
+        assert path.read_bytes() == after
+        wait(lambda: desktop.widget("0 changed files"), "the refreshed index comparison")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def close_file_info(desktop):
+    a, b = (desktop.root / name for name in ("a.bin", "b.bin"))
+    a.write_bytes(b"\0\1\2\3")
+    b.write_bytes(b"\0\1\7\3")
+    desktop.environment["SWIFT_BACKTRACE"] = "enable=no"
+    with desktop.launch(a, b) as process:
+        wait(lambda: desktop.widget("First Difference at Byte 2"), "the binary comparison")
+        desktop.click("File Shelf")
+        for _ in range(4):
+            desktop.click("Files Info")
+            wait(lambda: desktop.widget("Permissions"), "loaded file properties")
+            desktop.click("Close")
+            wait(lambda: not desktop.widget("Close"), "the closed file panel")
+            assert process.poll() is None, f"hdiff exited with {process.returncode}"
+        b.write_bytes(a.read_bytes())
+        wait(lambda: desktop.widget("Identical Bytes"), "the refreshed binary comparison")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def wrapped_search_info(desktop):
+    a, b = (desktop.root / name for name in ("left.txt", "right.txt"))
+    shared = "Needle\n" + "unchanged\n" * 2000
+    a.write_text("short\n" + shared)
+    b.write_text("long enough to wrap " * 35 + "\n" + shared)
+    desktop.environment["HDIFF_SMOKE_TEXT_LAYOUT"] = "1"
+
+    def aligned(highlighted):
+        rows = [(tag, top) for kind, label, tag, top in desktop.widgets()
+                if kind == "GtkTextView" and label == "Second paragraph"]
+        return len(rows) == 2 and rows[0] == rows[1] and rows[0][0] == highlighted and rows[0][1] > 40
+
+    with desktop.launch(a, b) as process:
+        wait(lambda: aligned(0), "wrapped rows aligned across both panes")
+        desktop.key("ctrl+f")
+        desktop.field("Find in both files", "needle")
+        wait(lambda: desktop.widget("1 matching line"), "the case-insensitive search result")
+        wait(lambda: aligned(1), "both search highlights with the same row alignment")
+
+        desktop.key("Escape")
+        desktop.click("Files Info")
+        wait(lambda: desktop.widget("Line Endings"), "text metadata after dismissing Find")
+        wait(lambda: aligned(0), "aligned panes after clearing the highlights")
+        desktop.click("Close", kind="GtkLabel")
+        wait(lambda: not desktop.widget("Line Endings"), "the closed metadata panel")
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def folder_clone(desktop):
+    left, right = (desktop.root / side / "nested" for side in ("left", "right"))
+    for folder in (left, right):
+        folder.mkdir(parents=True)
+    (left / "changed.bin").write_bytes(b"source\0\xff")
+    (left / ".hidden").write_bytes(b"hidden source")
+    (right / "changed.bin").write_bytes(b"original destination\0")
+    (right / "delete.txt").write_bytes(b"review this deletion")
+
+    def snapshot(folder):
+        return {entry.name: entry.read_bytes() for entry in folder.iterdir()}
+
+    def review():
+        desktop.click("nested", kind="GtkLabel")
+        desktop.click("Clone A to B…")
+        desktop.click("Apply 1 Staged Copies")
+        wait(lambda: desktop.widget("Apply Copies"), "the clone review")
+
+    with desktop.launch(left.parent, right.parent) as process:
+        original = snapshot(right)
+        review()
+        wait(lambda: desktop.widget("Delete  delete.txt"), "the original destination deletion")
+        desktop.click("Cancel")
+        wait(lambda: not desktop.widget("Apply Copies"), "the cancelled clone review")
+        assert snapshot(right) == original
+
+        desktop.click("Apply 1 Staged Copies")
+        (right / "new.txt").write_bytes(b"added during review")
+        wait(lambda: desktop.widget("new.txt"), "the refreshed folder outline")
+        desktop.click("Apply Copies")
+        wait(lambda: desktop.widget("nested: The destination changed. Review the clone again."),
+             "the stale clone error")
+        assert snapshot(right) == {**original, "new.txt": b"added during review"}
+
+        desktop.click("Clear Staged Copies")
+        review()
+        wait(lambda: desktop.widget("Delete  delete.txt\nDelete  new.txt"), "both reviewed deletions")
+        desktop.click("Apply Copies")
+        wait(lambda: not (right / "new.txt").exists(), "the reviewed destination deletion")
+        wait(lambda: not desktop.widget("Clear Staged Copies"), "the completed clone")
+        desktop.click("File Shelf")
+        wait(lambda: desktop.widget("Actions for left"), "the responsive workspace after cloning")
+        assert snapshot(right) == snapshot(left)
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def settings_navigation(desktop):
+    with desktop.launch("--welcome") as process:
+        wait(lambda: desktop.widget("Welcome to hdiff"), "the welcome screen")
+        desktop.click("Settings")
+        desktop.click("Open Welcome on a Fresh Launch")
+        for section, control in (
+            ("Text", "Automatic Syntax Coloring Limit"),
+            ("Images", "Align Position on Open"),
+            ("Folders", "Larger Folder Rows"),
+            ("Colors", "Highlight Intensity"),
+            ("Integration", "Copy Command Path"),
+        ):
+            desktop.click(section)
+            wait(lambda: desktop.widget(control), f"the {section} settings")
+        desktop.click("Done")
+        wait(lambda: desktop.widget("Welcome to hdiff"), "the closed settings")
+        desktop.close()
+        assert process.wait(12) == 0
+
+    with desktop.launch("--no-recovery") as process:
+        wait(lambda: desktop.widget("Welcome to hdiff"), "the saved startup preference")
         desktop.close()
         assert process.wait(12) == 0
 
@@ -294,7 +543,9 @@ def main():
     try:
         wait(lambda: subprocess.run(["wmctrl", "-m"], capture_output=True).returncode == 0,
              "the Openbox window manager")
-        for test in (merge, merge_write_failure, recovery, git_parent, hdr_pixels, about, home_navigation):
+        cases = (merge, merge_write_failure, recovery, git_parent, reopen_recent, hdr_pixels, git_index,
+                 close_file_info, wrapped_search_info, folder_clone, settings_navigation, about, home_navigation)
+        for test in cases:
             with TemporaryDirectory(dir=args.scratch, prefix=test.__name__ + "-") as directory:
                 test(Desktop(args.app.resolve(), Path(directory), args.scratch / "probe.so"))
                 print(f"PASS {test.__name__}", flush=True)

@@ -1,6 +1,6 @@
 import SwiftCrossUI
 
-struct ComparisonPalette {
+struct ComparisonPalette: Equatable {
     var dark = false
     var windowTint: UInt32?
     var editorBackground: UInt32?

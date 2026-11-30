@@ -73,8 +73,9 @@ struct ContinuousTextContent: Equatable {
     }
 
     func styleMatches(_ other: Self) -> Bool {
-        appearance == other.appearance && wrap == other.wrap && numbers == other.numbers &&
-            paper == other.paper && ink == other.ink && muted == other.muted
+        appearance.fontFamily == other.appearance.fontFamily && appearance.fontSize == other.appearance.fontSize &&
+            appearance.lineSpacing == other.appearance.lineSpacing && appearance.tabWidth == other.appearance.tabWidth &&
+            wrap == other.wrap && numbers == other.numbers && paper == other.paper && ink == other.ink && muted == other.muted
     }
 }
 
@@ -313,6 +314,7 @@ private struct ContinuousTextWidget: GtkWidgetRepresentable {
     private func updateLane(_ rows: [ContinuousLine], lane: Int, draft: String?, widget: UnsafeMutableRawPointer) {
         var text = ""
         var lines: [HDiffTextLine] = []
+        lines.reserveCapacity(rows.count)
         var spans: [HDiffTextSpan] = []
         var offset = 0
         for row in rows {
@@ -330,7 +332,10 @@ private struct ContinuousTextWidget: GtkWidgetRepresentable {
                 }
             }
             let ending = draft == nil ? "\n" : row.originalEnding.map(String.init) ?? ""
-            if draft == nil { text += row.text + ending }
+            if draft == nil {
+                text.append(row.text)
+                text.append("\n")
+            }
             offset += row.text.unicodeScalars.count + ending.unicodeScalars.count
         }
         hdiff_text_set_pane(widget, Int32(lane), draft ?? text, lines, Int32(clamping: lines.count),
