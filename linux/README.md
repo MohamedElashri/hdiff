@@ -59,3 +59,6 @@ make smoke-linux
 ```
 
 Use `./tests/linux-smoke.sh target/release/hdiff` to test an existing release build under X11.
+
+The suite uses disposable files and app state to exercise merge save and recovery, Git index changes,
+recent comparisons, patch export, reviewed folder clones, HDR inspection, Files Info, settings, and About.

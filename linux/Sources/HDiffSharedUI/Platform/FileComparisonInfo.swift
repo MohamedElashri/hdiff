@@ -170,7 +170,11 @@ struct FileComparisonPanel: View {
             HStack {
                 Text("Files Info").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Button("Close", action: close)
+                Button("Close") {
+                    // Keep focus on a persistent control while removing selectable labels.
+                    WorkspaceMenu.activeWindow?.focusTabBar()
+                    close()
+                }
             }
             HStack(spacing: 8) {
                 Color.clear.frame(width: 105, height: 1)

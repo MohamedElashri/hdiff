@@ -1,10 +1,26 @@
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
+static void describe_second_paragraph(GtkTextView *view, GString *rows) {
+    GtkTextIter start;
+    if (!gtk_text_buffer_get_iter_at_line(gtk_text_view_get_buffer(view), &start, 1))
+        return;
+    int top;
+    gtk_text_view_get_line_yrange(view, &start, &top, NULL);
+    gboolean highlighted = FALSE;
+    GSList *tags = gtk_text_iter_get_tags(&start);
+    for (GSList *tag = tags; tag && !highlighted; tag = tag->next)
+        g_object_get(tag->data, "background-set", &highlighted, NULL);
+    g_slist_free(tags);
+    g_string_append_printf(rows, "GtkTextView\tSecond paragraph\t%d\t%d\n", highlighted, top);
+}
+
 /* Test-only widget inspection. The smoke runner gives each app a private directory. */
 static void describe(GtkWidget *widget, GtkWidget *window, GString *rows) {
     if (!gtk_widget_get_mapped(widget))
         return;
+    if (GTK_IS_TEXT_VIEW(widget) && g_getenv("HDIFF_SMOKE_TEXT_LAYOUT"))
+        describe_second_paragraph(GTK_TEXT_VIEW(widget), rows);
 
     const char *label = NULL;
     if (GTK_IS_LABEL(widget))
