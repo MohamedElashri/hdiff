@@ -167,7 +167,7 @@ struct HDiffSharedUI: App {
     var body: some Scene {
         WindowGroup("hdiff") {
             Workspace(launch: launch, store: store, session: session, startupNotice: startupNotice, incoming: incoming,
-                      clipboardAtLaunch: clipboardAtLaunch, startupURLs: startupURLs)
+                      clipboardAtLaunch: clipboardAtLaunch, installation: installation, startupURLs: startupURLs)
         }
         .defaultSize(width: 1180, height: 730)
         .commands {
@@ -224,14 +224,14 @@ struct HDiffSharedUI: App {
                 Button("Next Tab") { WorkspaceMenu.send(GDK_KEY_Page_Down) }
                 Button("Move Tab to New Window") { WorkspaceMenu.send(.detach) }
                 Button("Merge All Comparison Windows") { WorkspaceMenu.send(.mergeWindows) }
-                Button("Welcome to hdiff") { WorkspaceMenu.send(GDK_KEY_0, WindowKey.control | WindowKey.shift) }
+                Button("Home") { WorkspaceMenu.send(GDK_KEY_0, WindowKey.control | WindowKey.shift) }
             }
             CommandMenu("Help") {
                 Button("About hdiff") { WorkspaceMenu.send(.about) }
             }
         }
         WindowGroup("hdiff", id: "comparison") {
-            AdditionalWorkspace(store: store)
+            AdditionalWorkspace(store: store, installation: installation)
         }
         .defaultSize(width: 1180, height: 730)
         .defaultLaunchBehavior(.suppressed)
@@ -242,13 +242,14 @@ struct HDiffSharedUI: App {
 
 private struct AdditionalWorkspace: View {
     let store: WorkspaceStore?
+    let installation: LinuxInstallation
     @State private var window: WorkspaceStore.SavedWindow?
 
     var body: some View {
         Group {
             if let window {
                 Workspace(launch: nil, store: store, session: window.session, startupNotice: nil,
-                          incoming: [], clipboardAtLaunch: false, windowID: window.id)
+                          incoming: [], clipboardAtLaunch: false, installation: installation, windowID: window.id)
             } else {
                 Color.clear
             }

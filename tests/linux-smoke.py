@@ -505,6 +505,29 @@ def about(desktop):
         about_window = run("xdotool", "getactivewindow")
         assert about_window != desktop.window
         run("wmctrl", "-ic", hex(int(about_window)))
+        desktop.click("Settings")
+        desktop.click("About")
+        wait(lambda: desktop.widget("Check for Updates"), "About in Settings")
+        assert desktop.widget("Developed by Mohamed Elashri")
+        assert desktop.widget("Licence · GPL-3.0-only")
+        assert desktop.widget("GitHub Repository")
+        assert run("xdotool", "getactivewindow") == desktop.window
+        desktop.close()
+        assert process.wait(12) == 0
+
+
+def home_navigation(desktop):
+    with desktop.launch("--text", "before\n", "after\n") as process:
+        wait(lambda: desktop.widget("Change 1 of 1"), "the original comparison")
+        desktop.click("Home")
+        wait(lambda: desktop.widget("Open Example"), "Getting Started")
+        assert desktop.widget("Articles") is None
+        desktop.click("Favorites")
+        wait(lambda: desktop.widget("Mark a recent comparison as a favorite to keep it here."), "Favorites")
+        desktop.click("Home")
+        wait(lambda: desktop.widget("Open Example"), "Getting Started from Favorites")
+        desktop.click("Text A | Text B")
+        wait(lambda: desktop.widget("Change 1 of 1"), "the preserved comparison tab")
         desktop.close()
         assert process.wait(12) == 0
 
@@ -521,7 +544,7 @@ def main():
         wait(lambda: subprocess.run(["wmctrl", "-m"], capture_output=True).returncode == 0,
              "the Openbox window manager")
         cases = (merge, merge_write_failure, recovery, git_parent, reopen_recent, hdr_pixels, git_index,
-                 close_file_info, wrapped_search_info, folder_clone, settings_navigation, about)
+                 close_file_info, wrapped_search_info, folder_clone, settings_navigation, about, home_navigation)
         for test in cases:
             with TemporaryDirectory(dir=args.scratch, prefix=test.__name__ + "-") as directory:
                 test(Desktop(args.app.resolve(), Path(directory), args.scratch / "probe.so"))

@@ -6,6 +6,7 @@ struct WelcomeView: View {
     let workspace: Workspace
     var standalone = false
     var pasteText: (() -> Void)? = nil
+    var homeRequest: UUID? = nil
 
     @AppStorage(WorkspacePersistence.keepWelcomeKey) private var keepWelcome = false
     @Environment(\.openWindow) private var openWindow
@@ -16,7 +17,7 @@ struct WelcomeView: View {
 
     private enum Section: String, CaseIterable {
         case recent = "Recents", favorites = "Favorites", repositories = "Repositories"
-        case start = "Getting Started", integration = "Integration", blog = "Blog", whatsNew = "What’s New"
+        case start = "Getting Started", integration = "Integration", whatsNew = "What’s New"
 
         var icon: String {
             switch self {
@@ -25,7 +26,6 @@ struct WelcomeView: View {
             case .favorites: "star"
             case .repositories: "point.3.connected.trianglepath.dotted"
             case .integration: "terminal"
-            case .blog: "text.alignleft"
             case .whatsNew: "sparkle"
             }
         }
@@ -91,6 +91,10 @@ struct WelcomeView: View {
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .frame(minWidth: 625, minHeight: 410)
+        .onChange(of: homeRequest) {
+            section = .start
+            tourStep = .intro
+        }
         .dropDestination(for: URL.self) { files, _ in
             guard !files.isEmpty else { return false }
             choose { workspace.open(files, in: workspace.incomingTab()) }
@@ -156,16 +160,6 @@ struct WelcomeView: View {
                 row("AppleScript and Shortcuts", symbol: "applescript", subtitle: "Open comparisons from macOS automation.")
                 SettingsLink { Label("Open Settings", systemImage: "gearshape") }.buttonStyle(.bordered)
             }
-        case .blog:
-            VStack(alignment: .leading, spacing: 19) {
-                article("Review a branch one commit at a time", symbol: Mode.git.icon,
-                        text: "Open a repository, choose a branch in the repository browser, and select a commit. Open its changeset to review just the files changed by that commit.",
-                        sample: .git)
-                Divider()
-                article("Find when a line changed", symbol: "clock.arrow.circlepath",
-                        text: "Select a changed file and open File History. Search the messages, authors, or hashes, then choose two revisions to compare.",
-                        sample: .history)
-            }
         case .whatsNew:
             VStack(alignment: .leading, spacing: 15) {
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
@@ -175,14 +169,6 @@ struct WelcomeView: View {
                 row("Linked worktrees", symbol: Mode.git.icon, subtitle: "Compare working copies against a branch or each other.")
                 row("Image inspection", symbol: "viewfinder", subtitle: "Inspect pixel values, align revisions, and see differences.")
             }
-        }
-    }
-
-    private func article(_ title: String, symbol: String, text: String, sample: WelcomeExample) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Label(title, systemImage: symbol).font(.headline)
-            Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button("Open Sample") { choose { workspace.openExample(sample) } }
         }
     }
 

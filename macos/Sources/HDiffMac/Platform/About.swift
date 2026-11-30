@@ -50,8 +50,6 @@ struct AboutHDiff: View {
                 .padding(5)
             }
         }
-        .padding(24)
-        .frame(width: 455)
     }
 
     private func check() async {

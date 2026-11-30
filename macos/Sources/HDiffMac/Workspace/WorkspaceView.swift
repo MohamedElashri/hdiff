@@ -96,6 +96,11 @@ struct WorkspaceView: View {
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .navigation) {
+                ComparisonIconButton(title: "Home", symbol: "house") {
+                    workspace.windows?.showHome(using: openWindow)
+                }
+            }
+            ToolbarItem(placement: .navigation) {
                 if tab.parent != nil {
                     ComparisonIconButton(title: "Parent Comparison", symbol: "chevron.left") { workspace.back() }
                 } else if !tab.hasInputs && tab.externalChanges.isEmpty {

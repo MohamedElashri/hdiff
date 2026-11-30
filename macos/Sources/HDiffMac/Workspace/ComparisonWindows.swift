@@ -6,6 +6,7 @@ final class ComparisonWindows {
     let primary: Workspace
     private(set) var additional: [Workspace] = []
     private(set) var activeID: UUID?
+    private(set) var homeRequest: UUID?
 
     init() {
         primary = Workspace()
@@ -14,6 +15,11 @@ final class ComparisonWindows {
 
     var all: [Workspace] { [primary] + additional }
     var active: Workspace { all.first { $0.id == activeID } ?? primary }
+
+    func showHome(using openWindow: OpenWindowAction) {
+        homeRequest = UUID()
+        openWindow(id: "welcome")
+    }
 
     @discardableResult
     func add(id: UUID = UUID(), tab: WorkspaceTab? = nil) -> Workspace {
