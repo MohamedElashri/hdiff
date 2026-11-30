@@ -54,7 +54,7 @@ build_extension() {
     <key>CFBundleDisplayName</key><string>$display</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>0.1.1</string>
     <key>LSMinimumSystemVersion</key><string>$minimum</string>
     <key>HDiffAppGroup</key><string>$group</string>
     <key>NSExtension</key><dict>

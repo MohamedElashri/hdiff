@@ -1,6 +1,6 @@
 [package]
 name = "hdiff"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Desktop diff and merge for text, images, folders, and Git changes"
 license = "GPL-3.0-only"
