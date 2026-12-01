@@ -1,0 +1,1 @@
+option('desktop', type: 'boolean', value: true, description: 'Build the native Swift desktop app')

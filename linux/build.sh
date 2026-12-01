@@ -12,8 +12,9 @@ linux_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 root=$(dirname "$linux_dir")
 cargo=${CARGO:-cargo}
 swift=${HDIFF_SWIFT:-swift}
-rust_dir="$root/target/linux-core"
-swift_dir="$root/target/linux-swift"
+target_dir=${HDIFF_TARGET_DIR:-"$root/target"}
+rust_dir="$target_dir/linux-core"
+swift_dir="$target_dir/linux-swift"
 
 # Include the engine's fingerprint in the link flags so SwiftPM relinks
 # after a Rust-only change.
@@ -45,5 +46,5 @@ mv -f "$temporary" "$helper"
 version=$(bash "$root/.github/scripts/release-version.sh" "$root/Cargo.toml")
 printf '%s\nsource\n' "$version" > "$bin_dir/hdiff-build-info"
 install -m 644 "$root/assets/hdiff.png" "$bin_dir/hdiff.png"
-mkdir -p "$root/target/$profile"
-ln -sfn "$bin_dir/HDiffSharedUI" "$root/target/$profile/hdiff"
+mkdir -p "$target_dir/$profile"
+ln -sfn "$bin_dir/HDiffSharedUI" "$target_dir/$profile/hdiff"

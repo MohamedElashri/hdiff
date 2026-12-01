@@ -3,8 +3,9 @@ set -euo pipefail
 
 macos_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 app_dir="$(dirname "$macos_dir")"
-target_dir="$app_dir/target"
+target_dir="${HDIFF_TARGET_DIR:-$app_dir/target}"
 cargo="${CARGO:-cargo}"
+swift="${HDIFF_SWIFT:-swift}"
 rust_dir="$target_dir/macos-rust"
 rust_lock="$target_dir/.rust-build.lock"
 
@@ -102,7 +103,7 @@ else
     fi
 fi
 if [[ "$action" == test ]]; then
-    swift test "${swift_args[@]}" --disable-xctest --enable-swift-testing
+    "$swift" test "${swift_args[@]}" --disable-xctest --enable-swift-testing
     prune_link_archives
     exit
 fi
@@ -146,7 +147,7 @@ if [[ ! -e "$macos_dir/Package.resolved" && ! -d "$macos_dir/.swiftpm/configurat
             printf '%s\0' "$PATH" "${DEVELOPER_DIR:-}" "${TOOLCHAINS:-}" "${SDKROOT:-}" \
                 "${MACOSX_DEPLOYMENT_TARGET:-}" "${SWIFT_EXEC:-}" "${SWIFT_EXEC_MANIFEST:-}" \
                 "${SWIFTPM_CUSTOM_BIN_DIR:-}" "${CC:-}" "${CXX:-}" "${CFLAGS:-}" "${LDFLAGS:-}"
-            swift --version 2>&1 || exit
+            "$swift" --version 2>&1 || exit
             xcrun --sdk macosx --show-sdk-path || exit
             xcrun --sdk macosx --show-sdk-build-version || exit
             shasum -a 256 "$macos_dir/Package.swift" "$app_dir/shared-swift/Package.swift" "$app_dir/include/hdiff_core.h" || exit
@@ -160,7 +161,7 @@ if [[ -n "$swift_input" && -f "$swift_stamp" ]] &&
     [[ "$(<"$swift_stamp")" == "$swift_input $products_digest" ]]; then
     printf 'Reusing Swift %s build\n' "$profile"
 else
-    swift build "${swift_args[@]}"
+    "$swift" build "${swift_args[@]}"
     if [[ -n "$swift_input" ]]; then
         products_digest="$(swift_products_digest)"
         printf '%s %s\n' "$swift_input" "$products_digest" > "$swift_stamp"

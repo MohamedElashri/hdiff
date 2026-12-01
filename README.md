@@ -73,16 +73,21 @@ For desktop integration and command-line examples, see the [Linux guide](linux/R
 
 ## Build from source
 
-Install GNU Make, Git, and stable Rust with `rustfmt`. On macOS, use Xcode with Swift 6. On Linux, install Swift 6 and the compiler and GTK development packages. [Linux build prerequisites](linux/README.md#build-and-test)
+Install Meson 1.3+, Ninja, Git, and stable Rust with `rustfmt`. On macOS, use Xcode with Swift 6. On Linux, install Swift 6 and the compiler and GTK development packages. [Linux build prerequisites](linux/README.md#build-and-test)
 
 ```sh
 git clone https://github.com/MohamedElashri/hdiff.git
 cd hdiff
-make check test
-make release
+meson setup build-meson
+meson compile -C build-meson
+meson test -C build-meson --print-errorlogs
 ```
 
-Open `target/macos/hdiff.app` on macOS or run `target/release/hdiff` on Linux. Source layout and additional checks are documented in [AGENTS.md](AGENTS.md).
+Open `build-meson/macos/hdiff.app` on macOS or run `build-meson/release/hdiff` on Linux.
+For a Rust-only build, configure with `-Ddesktop=false`. Use `-Dbuildtype=debug` for
+a debug desktop build or `meson test -C build-meson --suite rust` to run the engine suite.
+Meson puts the Rust and Swift build output in the same build directory. GNU Make still
+provides the desktop smoke and release checks. [Source layout and checks](AGENTS.md)
 
 [CI](.github/workflows/ci.yml) runs the debug checks and tests on pull requests and pushes to `main`. Run the release workflow manually to verify the packages. Pushing an annotated `vMAJOR.MINOR.PATCH` tag publishes the verified packages and SHA-256 checksums, using the tag message as release notes. [Release workflow](.github/workflows/release.yml) · [Changelog](CHANGELOG.md)
 

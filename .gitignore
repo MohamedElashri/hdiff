@@ -2,3 +2,5 @@
 /hdiff-app/
 /*.app/
 .DS_Store
+
+/build-meson/
